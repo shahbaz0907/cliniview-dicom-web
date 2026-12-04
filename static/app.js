@@ -1,6 +1,8 @@
 const state = {
   user: null,
   ws: null,
+  unreadStudies: new Set(),
+  unreadInstances: new Set(),
   studies: [],
   currentStudy: null,
   currentInstance: null,
@@ -89,7 +91,73 @@ $$(".insp-tab").forEach((btn) => {
   });
 });
 
-// --- WebSocket Live Updates ---
+// --- WebSocket Live Updates & Incoming Image Popup ---
+function updateNotifBadge() {
+  const pill = $("#notif-pill");
+  if (!pill) return;
+  const count = state.unreadStudies.size;
+  pill.classList.toggle("hidden", count === 0);
+  pill.textContent = `🔔 ${count} New`;
+}
+
+function playIncomingChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(784, ctx.currentTime);
+    osc.frequency.setValueAtTime(1046, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+  } catch {}
+}
+
+function showIncomingAlert(info) {
+  const container = $("#incoming-alert-container");
+  if (!container) return;
+  const card = document.createElement("div");
+  card.className = "incoming-alert";
+  const nowStr = new Date().toLocaleTimeString();
+  card.innerHTML = `
+    <div class="incoming-alert-hdr">
+      <span>📥 New DICOM Image Received</span>
+      <button type="button" class="tour-x" title="Dismiss">&times;</button>
+    </div>
+    <div class="incoming-alert-body">
+      <strong>Patient:</strong> ${info.patient_name || "Unknown"}<br/>
+      <strong>Modality:</strong> ${info.modality || "US"} &nbsp;•&nbsp; <strong>Time:</strong> ${nowStr}
+    </div>
+    <div class="incoming-alert-actions">
+      <button type="button" class="btn btn-secondary btn-sm btn-alert-dismiss">Dismiss</button>
+      ${hasScreen("viewer") ? '<button type="button" class="btn btn-primary btn-sm btn-alert-open">Open Image</button>' : ""}
+    </div>
+  `;
+  const removeCard = () => card.remove();
+  card.querySelector(".tour-x").addEventListener("click", removeCard);
+  card.querySelector(".btn-alert-dismiss").addEventListener("click", removeCard);
+  const openBtn = card.querySelector(".btn-alert-open");
+  if (openBtn) {
+    openBtn.addEventListener("click", () => {
+      removeCard();
+      openStudy(info.study_instance_uid, true);
+    });
+  }
+  container.prepend(card);
+  // Keep at most 4 alert cards stacked
+  while (container.children.length > 4) container.lastChild.remove();
+}
+
+$("#notif-pill")?.addEventListener("click", () => {
+  if (hasScreen("worklist")) switchTab("studies");
+});
+
 function connectWebSocket() {
   if (!state.user) return;
   if (state.ws) {
@@ -102,7 +170,11 @@ function connectWebSocket() {
     try {
       const msg = JSON.parse(ev.data);
       if (msg.type === "new_image") {
-        toast(`New ${msg.data.modality} image received: ${msg.data.patient_name}`);
+        state.unreadStudies.add(msg.data.study_instance_uid);
+        if (msg.data.sop_instance_uid) state.unreadInstances.add(msg.data.sop_instance_uid);
+        updateNotifBadge();
+        showIncomingAlert(msg.data);
+        playIncomingChime();
         if (hasScreen("worklist")) loadStudies();
         if (state.currentStudy && state.currentStudy.study_instance_uid === msg.data.study_instance_uid) {
           openStudy(state.currentStudy.study_instance_uid, false);
@@ -265,9 +337,11 @@ async function loadStudies() {
   }
   tbody.innerHTML = "";
   state.studies.forEach((s) => {
+    const isNew = state.unreadStudies.has(s.study_instance_uid);
     const tr = document.createElement("tr");
+    if (isNew) tr.className = "new-row";
     tr.innerHTML = `
-      <td><strong>${s.patient_name || "Unknown"}</strong></td>
+      <td><strong>${s.patient_name || "Unknown"}</strong>${isNew ? '<span class="badge-new">NEW</span>' : ""}</td>
       <td>${s.patient_id || "-"}</td>
       <td>${s.patient_sex || "-"} / ${s.patient_birth_date || "-"}</td>
       <td>${s.study_date || "-"}</td>
@@ -315,6 +389,11 @@ $("#dcm-upload-input").addEventListener("change", async (e) => {
 
 // --- Open Study & Viewer ---
 async function openStudy(studyUid, switchToViewer = true) {
+  if (switchToViewer) {
+    state.unreadStudies.delete(studyUid);
+    updateNotifBadge();
+    if (hasScreen("worklist")) loadStudies();
+  }
   const study = await api(`/api/studies/${encodeURIComponent(studyUid)}`);
   state.currentStudy = study;
 
@@ -329,10 +408,12 @@ async function openStudy(studyUid, switchToViewer = true) {
   $("#filmstrip-count").textContent = instances.length;
 
   instances.forEach((inst, idx) => {
+    const isNewInst = state.unreadInstances.has(inst.sop_instance_uid);
     const div = document.createElement("div");
     div.className = "thumb-item";
     div.dataset.uid = inst.sop_instance_uid;
     div.innerHTML = `
+      ${isNewInst ? '<span class="thumb-new-tag">NEW</span>' : ""}
       <img src="/api/instances/${encodeURIComponent(inst.sop_instance_uid)}/frame/0" alt="Frame" />
       <div class="thumb-meta">
         <span>#${inst.instance_number || idx + 1}</span>
@@ -349,6 +430,7 @@ async function openStudy(studyUid, switchToViewer = true) {
 
 async function selectInstance(inst) {
   stopCine();
+  state.unreadInstances.delete(inst.sop_instance_uid);
   state.currentInstance = inst;
   state.frameIndex = 0;
   state.zoom = 1;
