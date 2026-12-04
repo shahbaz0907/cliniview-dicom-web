@@ -420,3 +420,39 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; color: #58d5
   background: rgba(243, 156, 18, 0.16); border-color: #d98200; color: #ffd080;
 }
 
+/* Mobile & Tablet Responsive Layout */
+@media (max-width: 900px) {
+  body, .app-shell { height: auto; min-height: 100vh; overflow: auto; }
+  .topbar {
+    height: auto; flex-wrap: wrap; gap: 10px; padding: 10px 12px;
+  }
+  .step-nav {
+    order: 3; width: 100%; overflow-x: auto; padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .step-line { display: none; }
+  .nav-step { white-space: nowrap; flex-shrink: 0; padding: 7px 12px; }
+  .topbar-right { flex-wrap: wrap; gap: 6px; }
+  .main-content { overflow: visible; }
+  .tab-panel { height: auto; overflow: visible; padding: 12px; }
+  #tab-viewer.active { overflow: visible; padding: 0; }
+  .viewer-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(380px, 60vh) auto;
+    height: auto;
+  }
+  .filmstrip-panel { border-right: none; border-bottom: 1px solid var(--border); }
+  .filmstrip-list {
+    flex-direction: row; overflow-x: auto; overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .thumb-item { min-width: 115px; flex-shrink: 0; }
+  .thumb-item img { height: 74px; }
+  .canvas-stage { min-height: 360px; touch-action: none; }
+  .inspector-panel { border-left: none; border-top: 1px solid var(--border); }
+  .adjust-bar { flex-wrap: wrap; gap: 10px; }
+  .search-row { flex-wrap: wrap; width: 100%; }
+  .search-row input { flex: 1; min-width: 160px; }
+  .incoming-alert-container { left: 12px; right: 12px; max-width: none; top: auto; bottom: 12px; }
+}
+

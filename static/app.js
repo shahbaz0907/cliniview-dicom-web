@@ -662,7 +662,16 @@ function drawCanvas() {
       : "Uncalibrated (px)";
 }
 
-// Mouse Interactions
+// Mouse & Touch Interactions
+function _touchToMouse(type, touchEvent) {
+  const t = touchEvent.touches[0] || touchEvent.changedTouches[0];
+  if (!t) return;
+  canvas.dispatchEvent(new MouseEvent(type, { clientX: t.clientX, clientY: t.clientY, bubbles: true }));
+}
+canvas.addEventListener("touchstart", (e) => { e.preventDefault(); _touchToMouse("mousedown", e); }, { passive: false });
+canvas.addEventListener("touchmove", (e) => { e.preventDefault(); _touchToMouse("mousemove", e); }, { passive: false });
+canvas.addEventListener("touchend", (e) => { e.preventDefault(); _touchToMouse("mouseup", e); }, { passive: false });
+
 canvas.addEventListener("mousedown", (e) => {
   if (!state.imgObj) return;
   const rect = canvas.getBoundingClientRect();
