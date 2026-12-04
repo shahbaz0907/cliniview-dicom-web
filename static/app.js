@@ -217,12 +217,16 @@ async function loadStatus() {
       <strong>SCP Status:</strong> ${data.scp.running ? '<span style="color:#58e68d">Listening</span>' : `<span style="color:#ff7b72">${data.scp.last_error || "Stopped"}</span>`}
     `;
 
-    const banner = $("#ip-conflict-banner");
-    if (data.ip_conflict_on_this_pc) {
-      banner.classList.remove("hidden");
-      banner.innerHTML = `⚠️ <strong>IP Conflict Detected:</strong> This Windows PC has the same IP (<code>${cfg.ge_machine_ip}</code>) as the GE LOGIQ Totus! Change either the PC IP or the GE machine IP so both are unique on <code>192.168.1.x</code>.`;
-    } else {
-      banner.classList.add("hidden");
+    const banner = $("#connector-status-banner");
+    if (banner) {
+      banner.classList.remove("hidden", "ok", "warn");
+      if (data.scp.running) {
+        banner.classList.add("ok");
+        banner.innerHTML = `✅ <strong>DICOM Connector Ready:</strong> Listening on <code>${ips}</code> (AE Title: <code>${cfg.dicom_scp_ae_title}</code>, Port: <code>${cfg.dicom_scp_port}</code>). Configure your GE LOGIQ Totus <strong>Dicom</strong> screen to send to this IP &amp; Port.`;
+      } else {
+        banner.classList.add("warn");
+        banner.innerHTML = `⚠️ <strong>DICOM Connector Stopped:</strong> ${data.scp.last_error || "Port unavailable. Change Local DICOM Port and click Save & Restart DICOM SCP."}`;
+      }
     }
   } catch (e) {
     console.error(e);
@@ -266,14 +270,14 @@ $("#btn-test-echo").addEventListener("click", async () => {
 
 $("#btn-run-diag").addEventListener("click", async () => {
   const res = await api("/api/diagnostics/network");
-  const banner = $("#ip-conflict-banner");
-  banner.classList.remove("hidden");
-  if (res.pc_has_same_ip) {
-    banner.innerHTML = `⚠️ <strong>IP Conflict:</strong> This PC is using <code>${res.ge_machine_ip}</code>, which conflicts with the GE LOGIQ Totus.`;
-  } else if (res.ping_reachable) {
-    banner.innerHTML = `✅ <strong>Network OK:</strong> GE LOGIQ Totus (<code>${res.ge_machine_ip}</code>) responds to ping from this PC (<code>${res.recommended_pc_ip}</code>). Now click <strong>Test Connection (C-ECHO)</strong>.`;
+  const banner = $("#connector-status-banner");
+  banner.classList.remove("hidden", "ok", "warn");
+  if (res.ping_reachable) {
+    banner.classList.add("ok");
+    banner.innerHTML = `✅ <strong>Connector Reachable:</strong> GE LOGIQ Totus (<code>${res.ge_machine_ip}</code>) is reachable on the network from this PC (<code>${res.recommended_pc_ip}</code>). Click <strong>Test Connection (C-ECHO)</strong> to verify DICOM.`;
   } else {
-    banner.innerHTML = `⚠️ <strong>Unreachable:</strong> Cannot ping GE LOGIQ Totus at <code>${res.ge_machine_ip}</code> from this PC (<code>${res.recommended_pc_ip}</code>). Check Ethernet cable, subnet mask (<code>255.255.255.0</code>), and resolve the <code>192.168.1.250</code> IP conflict on the GE Network screen.`;
+    banner.classList.add("warn");
+    banner.innerHTML = `⚠️ <strong>Machine Not Reachable:</strong> Could not reach GE LOGIQ Totus at <code>${res.ge_machine_ip}</code> from this PC (<code>${res.recommended_pc_ip}</code>). Verify both devices are powered on and connected to the same LAN.`;
   }
 });
 
@@ -410,7 +414,7 @@ async function openStudy(studyUid, switchToViewer = true) {
   instances.forEach((inst, idx) => {
     const isNewInst = state.unreadInstances.has(inst.sop_instance_uid);
     const div = document.createElement("div");
-    div.className = "thumb-item";
+    div.className = isNewInst ? "thumb-item thumb-unseen" : "thumb-item";
     div.dataset.uid = inst.sop_instance_uid;
     div.innerHTML = `
       ${isNewInst ? '<span class="thumb-new-tag">NEW</span>' : ""}
@@ -456,7 +460,14 @@ async function selectInstance(inst) {
   $("#range-contrast").value = state.adj.contrast;
   $("#select-colormap").value = state.adj.colormap;
 
-  $$(".thumb-item").forEach((el) => el.classList.toggle("active", el.dataset.uid === inst.sop_instance_uid));
+  $$(".thumb-item").forEach((el) => {
+    const isSel = el.dataset.uid === inst.sop_instance_uid;
+    el.classList.toggle("active", isSel);
+    if (isSel) {
+      el.classList.remove("thumb-unseen");
+      el.querySelector(".thumb-new-tag")?.remove();
+    }
+  });
 
   const nFrames = Number(inst.number_of_frames || 1);
   if (nFrames > 1) {

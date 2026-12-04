@@ -264,7 +264,7 @@
         <button class="btn btn-primary" id="btn-run-diag">Run Network Diagnostics</button>
       </div>
 
-      <div id="ip-conflict-banner" class="warning-banner hidden"></div>
+      <div id="connector-status-banner" class="connector-banner hidden"></div>
 
       <div class="network-grid">
         <!-- Local PC Receiver -->
@@ -284,7 +284,7 @@
             </div>
 
             <hr class="divider" />
-            <h2>2. GE LOGIQ Totus Machine (From Your Photo)</h2>
+            <h2>2. GE LOGIQ Totus Machine</h2>
             <div class="form-row-2">
               <label>Computer Name
                 <input type="text" name="ge_machine_name" />
@@ -324,12 +324,12 @@
           </div>
 
           <hr class="divider" />
-          <h3>How to Fix the 192.168.1.250 IP Conflict Shown in Your Photo</h3>
+          <h3>Quick Connection Guide (GE LOGIQ Totus &harr; Windows PC)</h3>
           <ol class="guide-list">
-            <li>On the GE LOGIQ Totus <strong>Network &rarr; Wired</strong> screen, <code>192.168.1.250</code> is conflicting with another device on your LAN. Change the GE machine's IP to an unused static IP (e.g. <code>192.168.1.240</code>) or enable DHCP if your router reserves IPs.</li>
-            <li>Set this Windows PC to a separate static IP on the same subnet (e.g. <code>192.168.1.100</code>, Subnet <code>255.255.255.0</code>, Gateway <code>192.168.1.253</code>).</li>
-            <li>On GE LOGIQ Totus, open the <strong>Dicom</strong> tab (top bar), add a new Storage / Remote AE destination using <strong>This PC's IP</strong>, AE Title <code>LOGIQ_WEB_SCP</code>, and Port <code>104</code>.</li>
-            <li>Click <strong>Verify</strong> on the GE machine — it will receive an instant <code>C-ECHO Success</code>!</li>
+            <li>Connect both the <strong>GE LOGIQ Totus</strong> machine and this <strong>Windows PC</strong> to the same local network (LAN) on the same subnet.</li>
+            <li>On the GE LOGIQ Totus, open the <strong>Dicom</strong> tab and add a Storage / Verify destination with <strong>This PC's LAN IP</strong>, AE Title <code>LOGIQ_WEB_SCP</code>, and Port <code>104</code>.</li>
+            <li>Enter the GE machine's IP Address, AE Title (<code>LOGIQ-000000</code>), and Port (<code>104</code>) on the left, then click <strong>Save &amp; Restart DICOM SCP</strong>.</li>
+            <li>Click <strong>Test Connection (C-ECHO)</strong> (and <strong>Verify</strong> on the GE machine) to confirm both systems are connected.</li>
           </ol>
         </div>
       </div>
