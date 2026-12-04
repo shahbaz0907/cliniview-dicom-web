@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+dicom_storage/
+*.db
+*.db-shm
+*.db-wal

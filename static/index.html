@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GE LOGIQ Totus — Web DICOM Workstation</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="ge-badge">GE</div>
+      <div>
+        <div class="brand-title">LOGIQ Totus Web DICOM</div>
+        <div class="brand-sub">Local Ultrasound PACS, Viewer &amp; Doctor Editor</div>
+      </div>
+    </div>
+
+    <nav class="step-nav" id="main-nav">
+      <button class="nav-step active" data-tab="studies">
+        <span class="step-icon">📋</span>
+        <span>Worklist</span>
+      </button>
+      <div class="step-line"></div>
+      <button class="nav-step" data-tab="viewer">
+        <span class="step-icon">🩻</span>
+        <span>Viewer &amp; Editor</span>
+      </button>
+      <div class="step-line"></div>
+      <button class="nav-step" data-tab="network">
+        <span class="step-icon">📡</span>
+        <span>Machine &amp; Network</span>
+      </button>
+      <div class="step-line"></div>
+      <button class="nav-step" data-tab="logs">
+        <span class="step-icon">🧾</span>
+        <span>DICOM Logs</span>
+      </button>
+    </nav>
+
+    <div class="topbar-right">
+      <div id="scp-pill" class="status-pill offline">SCP: Checking...</div>
+      <label class="btn btn-secondary btn-sm upload-btn">
+        + Import .DCM
+        <input type="file" id="dcm-upload-input" accept=".dcm,.dicom,application/dicom" multiple hidden />
+      </label>
+    </div>
+  </header>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <main class="main-content">
+    <!-- TAB 1: WORKLIST / STUDIES -->
+    <section id="tab-studies" class="tab-panel active">
+      <div class="panel-header">
+        <div>
+          <h1>Received Ultrasound Studies</h1>
+          <p class="muted">Studies pushed from GE LOGIQ Totus or fetched via DICOM Query/Retrieve appear here automatically.</p>
+        </div>
+        <div class="search-row">
+          <input type="text" id="study-search" placeholder="Search Patient Name, ID, Description..." />
+          <button class="btn btn-primary" id="btn-refresh-studies">Refresh</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Patient Name</th>
+              <th>Patient ID</th>
+              <th>Sex / DOB</th>
+              <th>Study Date</th>
+              <th>Description</th>
+              <th>Modality</th>
+              <th>Images (Cine)</th>
+              <th>Source AE / IP</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="studies-tbody">
+            <tr><td colspan="9" class="empty-cell">Loading studies...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: VIEWER & DOCTOR EDITOR -->
+    <section id="tab-viewer" class="tab-panel">
+      <div class="viewer-layout">
+        <!-- Left Filmstrip -->
+        <aside class="filmstrip-panel">
+          <div class="filmstrip-header">
+            <span>Series / Instances</span>
+            <span id="filmstrip-count" class="badge">0</span>
+          </div>
+          <div id="filmstrip-list" class="filmstrip-list">
+            <div class="muted small-pad">Select a study from Worklist.</div>
+          </div>
+        </aside>
+
+        <!-- Center Viewport -->
+        <div class="viewport-column">
+          <div class="viewer-toolbar">
+            <div class="tool-group">
+              <button class="tool-btn active" data-tool="pan" title="Pan / Zoom">✋ Pan</button>
+              <button class="tool-btn" data-tool="wl" title="Drag Window/Level">☀️ W/L</button>
+              <button class="tool-btn" data-tool="line" title="Linear Caliper">📏 Line</button>
+              <button class="tool-btn" data-tool="ellipse" title="Ellipse Area">⭕ Area</button>
+              <button class="tool-btn" data-tool="angle" title="3-Point Angle">📐 Angle</button>
+              <button class="tool-btn" data-tool="arrow" title="Arrow Pointer">↗️ Arrow</button>
+              <button class="tool-btn" data-tool="text" title="Text Annotation">🔤 Text</button>
+              <button class="tool-btn" id="btn-undo-ann" title="Undo Last Annotation">↩️ Undo</button>
+              <button class="tool-btn" id="btn-clear-ann" title="Clear Annotations">🗑️ Clear</button>
+            </div>
+            <div class="tool-group">
+              <button class="tool-btn" id="btn-rotate" title="Rotate 90°">🔄 90°</button>
+              <button class="tool-btn" id="btn-fliph" title="Flip Horizontal">⇄ Flip H</button>
+              <button class="tool-btn" id="btn-flipv" title="Flip Vertical">⇅ Flip V</button>
+              <button class="tool-btn" id="btn-invert" title="Invert Grayscale">◐ Invert</button>
+              <select id="select-colormap" class="tool-select" title="Colormap">
+                <option value="none">Grayscale</option>
+                <option value="doppler">Doppler</option>
+                <option value="cyan">GE Cyan</option>
+                <option value="sepia">Sepia</option>
+              </select>
+              <button class="tool-btn" id="btn-reset-view" title="Reset Image Adjustments">↺ Reset</button>
+            </div>
+            <div class="tool-group">
+              <button class="btn btn-primary btn-sm" id="btn-save-edits">💾 Save Edits</button>
+              <button class="btn btn-secondary btn-sm" id="btn-export-dcm">⬇ .DCM</button>
+              <button class="btn btn-secondary btn-sm" id="btn-export-png">⬇ .PNG</button>
+              <button class="btn btn-secondary btn-sm" id="btn-export-pdf">📄 PDF Report</button>
+            </div>
+          </div>
+
+          <div class="adjust-bar">
+            <label>Brightness <input type="range" id="range-brightness" min="0.4" max="2.0" step="0.05" value="1.0" /></label>
+            <label>Contrast <input type="range" id="range-contrast" min="0.4" max="2.5" step="0.05" value="1.0" /></label>
+            <div id="cine-controls" class="cine-controls hidden">
+              <button class="btn btn-sm btn-secondary" id="btn-cine-play">▶ Play Cine</button>
+              <input type="range" id="cine-scrubber" min="0" max="0" value="0" />
+              <span id="cine-frame-label">1 / 1</span>
+            </div>
+          </div>
+
+          <div class="canvas-stage" id="canvas-stage">
+            <canvas id="dicom-canvas"></canvas>
+            <div class="overlay-tl" id="overlay-tl">No study loaded</div>
+            <div class="overlay-tr" id="overlay-tr"></div>
+            <div class="overlay-bl" id="overlay-bl"></div>
+          </div>
+        </div>
+
+        <!-- Right Doctor Editor & Tags -->
+        <aside class="inspector-panel">
+          <div class="inspector-tabs">
+            <button class="insp-tab active" data-insp="metadata">Doctor Edit &amp; Notes</button>
+            <button class="insp-tab" data-insp="tags">DICOM Tags</button>
+          </div>
+
+          <div id="insp-metadata" class="insp-body active">
+            <form id="study-meta-form" class="meta-form">
+              <label>Patient Name <input type="text" name="patient_name" /></label>
+              <div class="form-row-2">
+                <label>Patient ID <input type="text" name="patient_id" /></label>
+                <label>Sex <input type="text" name="patient_sex" placeholder="M/F/O" /></label>
+              </div>
+              <div class="form-row-2">
+                <label>DOB (YYYYMMDD) <input type="text" name="patient_birth_date" /></label>
+                <label>Study Date <input type="text" name="study_date" /></label>
+              </div>
+              <label>Study Description <input type="text" name="study_description" /></label>
+              <label>Referring Physician <input type="text" name="referring_physician" /></label>
+              <label>Performing Physician <input type="text" name="performing_physician" /></label>
+              <label>Institution Name <input type="text" name="institution_name" /></label>
+              <label>Doctor Findings / Clinical Notes
+                <textarea name="clinical_notes" rows="5" placeholder="Enter ultrasound findings, impressions, and recommendations..."></textarea>
+              </label>
+              <button type="submit" class="btn btn-primary full-width">Save Patient Info &amp; Notes</button>
+            </form>
+          </div>
+
+          <div id="insp-tags" class="insp-body">
+            <input type="text" id="tag-filter" class="tag-filter" placeholder="Filter DICOM tags..." />
+            <div id="tags-list" class="tags-list"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 3: GE MACHINE & NETWORK -->
+    <section id="tab-network" class="tab-panel">
+      <div class="panel-header">
+        <div>
+          <h1>GE LOGIQ Totus — Network &amp; DICOM Setup</h1>
+          <p class="muted">Configure local Windows DICOM Receiver and connect to your GE LOGIQ Totus without errors.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-run-diag">Run Network Diagnostics</button>
+      </div>
+
+      <div id="ip-conflict-banner" class="warning-banner hidden"></div>
+
+      <div class="network-grid">
+        <!-- Local PC Receiver -->
+        <div class="card">
+          <h2>1. Local Windows DICOM Receiver (This PC)</h2>
+          <p class="muted">Enter these exact values into your GE LOGIQ Totus <strong>Dicom &rarr; Storage / Verify</strong> screen.</p>
+          <div class="info-box" id="pc-network-summary">Detecting Windows IP...</div>
+
+          <form id="config-form" class="meta-form">
+            <div class="form-row-2">
+              <label>Local AE Title (SCP)
+                <input type="text" name="dicom_scp_ae_title" required />
+              </label>
+              <label>Local DICOM Port
+                <input type="number" name="dicom_scp_port" required />
+              </label>
+            </div>
+
+            <hr class="divider" />
+            <h2>2. GE LOGIQ Totus Machine (From Your Photo)</h2>
+            <div class="form-row-2">
+              <label>Computer Name
+                <input type="text" name="ge_machine_name" />
+              </label>
+              <label>Machine AE Title
+                <input type="text" name="ge_machine_ae_title" required />
+              </label>
+            </div>
+            <div class="form-row-2">
+              <label>Machine IP Address
+                <input type="text" name="ge_machine_ip" required />
+              </label>
+              <label>Machine Port
+                <input type="number" name="ge_machine_port" required />
+              </label>
+            </div>
+
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary">Save &amp; Restart DICOM SCP</button>
+              <button type="button" class="btn btn-secondary" id="btn-test-echo">Test Connection (C-ECHO)</button>
+            </div>
+          </form>
+          <div id="echo-result" class="result-box hidden"></div>
+        </div>
+
+        <!-- Fetch Studies from Machine + Troubleshooting Guide -->
+        <div class="card">
+          <h2>3. Fetch Studies Directly from GE LOGIQ Totus</h2>
+          <p class="muted">Query the ultrasound machine over DICOM (C-FIND) and pull studies (C-MOVE / C-GET).</p>
+          <div class="search-row">
+            <input type="text" id="q-patient-name" placeholder="Patient Name (optional)" />
+            <input type="text" id="q-patient-id" placeholder="Patient ID (optional)" />
+            <button class="btn btn-primary" id="btn-query-machine">Query Machine</button>
+          </div>
+          <div id="machine-studies-list" class="machine-studies-list">
+            <div class="muted">Click "Query Machine" to list studies on GE LOGIQ Totus.</div>
+          </div>
+
+          <hr class="divider" />
+          <h3>How to Fix the 192.168.1.250 IP Conflict Shown in Your Photo</h3>
+          <ol class="guide-list">
+            <li>On the GE LOGIQ Totus <strong>Network &rarr; Wired</strong> screen, <code>192.168.1.250</code> is conflicting with another device on your LAN. Change the GE machine's IP to an unused static IP (e.g. <code>192.168.1.240</code>) or enable DHCP if your router reserves IPs.</li>
+            <li>Set this Windows PC to a separate static IP on the same subnet (e.g. <code>192.168.1.100</code>, Subnet <code>255.255.255.0</code>, Gateway <code>192.168.1.253</code>).</li>
+            <li>On GE LOGIQ Totus, open the <strong>Dicom</strong> tab (top bar), add a new Storage / Remote AE destination using <strong>This PC's IP</strong>, AE Title <code>LOGIQ_WEB_SCP</code>, and Port <code>104</code>.</li>
+            <li>Click <strong>Verify</strong> on the GE machine — it will receive an instant <code>C-ECHO Success</code>!</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: DICOM LOGS -->
+    <section id="tab-logs" class="tab-panel">
+      <div class="panel-header">
+        <div>
+          <h1>DICOM Connection &amp; Transfer Logs</h1>
+          <p class="muted">Live audit trail of C-ECHO, C-STORE, C-FIND, C-MOVE, and Association events.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-refresh-logs">Refresh Logs</button>
+      </div>
+      <div class="card table-card">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Timestamp (UTC)</th>
+              <th>Event</th>
+              <th>Status</th>
+              <th>Remote AE</th>
+              <th>Remote IP</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody id="logs-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

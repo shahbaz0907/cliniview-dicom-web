@@ -1,0 +1,13 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydicom>=2.4.0
+pynetdicom>=2.1.0
+pylibjpeg>=2.0.0
+pylibjpeg-libjpeg>=2.1.0
+pylibjpeg-openjpeg>=2.2.0
+pillow>=11.0.0
+numpy>=2.0.0
+reportlab>=4.2.0
+python-multipart>=0.0.12
+websockets>=13.0
+pydantic-settings>=2.6.0
