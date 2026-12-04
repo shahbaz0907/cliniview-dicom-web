@@ -1,4 +1,6 @@
 const state = {
+  user: null,
+  ws: null,
   studies: [],
   currentStudy: null,
   currentInstance: null,
@@ -42,6 +44,10 @@ function toast(msg, duration = 4000) {
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
+  if (res.status === 401 && !url.startsWith("/api/auth/login")) {
+    showLogin();
+    throw new Error("Authentication required");
+  }
   if (!res.ok) {
     const txt = await res.text();
     throw new Error(txt || `HTTP ${res.status}`);
@@ -51,11 +57,24 @@ async function api(url, opts = {}) {
   return res;
 }
 
+function hasScreen(screen) {
+  if (!state.user) return false;
+  if (state.user.is_admin) return true;
+  return (state.user.screens || []).includes(screen);
+}
+
+function hasRight(right) {
+  if (!state.user) return false;
+  if (state.user.is_admin) return true;
+  return (state.user.rights || []).includes(right);
+}
+
 function switchTab(tabName) {
   $$(".nav-step").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   $$(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
   if (tabName === "logs") loadLogs();
   if (tabName === "network") loadStatus();
+  if (tabName === "admin") loadAdminPanel();
   if (tabName === "viewer") resizeCanvas();
 }
 
@@ -72,24 +91,31 @@ $$(".insp-tab").forEach((btn) => {
 
 // --- WebSocket Live Updates ---
 function connectWebSocket() {
+  if (!state.user) return;
+  if (state.ws) {
+    try { state.ws.close(); } catch {}
+  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws`);
+  state.ws = ws;
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(ev.data);
       if (msg.type === "new_image") {
         toast(`New ${msg.data.modality} image received: ${msg.data.patient_name}`);
-        loadStudies();
+        if (hasScreen("worklist")) loadStudies();
         if (state.currentStudy && state.currentStudy.study_instance_uid === msg.data.study_instance_uid) {
           openStudy(state.currentStudy.study_instance_uid, false);
         }
       } else if (msg.type === "study_fetched") {
         toast("Study fetched from GE LOGIQ Totus!");
-        loadStudies();
+        if (hasScreen("worklist")) loadStudies();
       }
     } catch {}
   };
-  ws.onclose = () => setTimeout(connectWebSocket, 3000);
+  ws.onclose = () => {
+    if (state.user) setTimeout(connectWebSocket, 3000);
+  };
 }
 
 // --- Status & Network ---
@@ -250,18 +276,22 @@ async function loadStudies() {
       <td>${s.image_count || 0} ${s.cine_count ? `(${s.cine_count} cine)` : ""}</td>
       <td>${s.calling_ae_title || "-"} <span class="muted">${s.source_ip || ""}</span></td>
       <td style="display:flex;gap:6px;">
-        <button class="btn btn-primary btn-sm btn-open">Open</button>
+        ${hasScreen("viewer") ? '<button class="btn btn-primary btn-sm btn-open">Open</button>' : ""}
         <a class="btn btn-secondary btn-sm" href="/api/studies/${encodeURIComponent(s.study_instance_uid)}/report.pdf" target="_blank">PDF</a>
-        <button class="btn btn-danger btn-sm btn-del">Del</button>
+        ${hasRight("delete") ? '<button class="btn btn-danger btn-sm btn-del">Del</button>' : ""}
       </td>
     `;
-    tr.querySelector(".btn-open").addEventListener("click", () => openStudy(s.study_instance_uid, true));
-    tr.querySelector(".btn-del").addEventListener("click", async () => {
-      if (!confirm(`Delete study for ${s.patient_name}?`)) return;
-      await api(`/api/studies/${encodeURIComponent(s.study_instance_uid)}`, { method: "DELETE" });
-      toast("Study deleted.");
-      loadStudies();
-    });
+    const openBtn = tr.querySelector(".btn-open");
+    if (openBtn) openBtn.addEventListener("click", () => openStudy(s.study_instance_uid, true));
+    const delBtn = tr.querySelector(".btn-del");
+    if (delBtn) {
+      delBtn.addEventListener("click", async () => {
+        if (!confirm(`Delete study for ${s.patient_name}?`)) return;
+        await api(`/api/studies/${encodeURIComponent(s.study_instance_uid)}`, { method: "DELETE" });
+        toast("Study deleted.");
+        loadStudies();
+      });
+    }
     tbody.appendChild(tr);
   });
 }
@@ -818,7 +848,527 @@ async function loadLogs() {
 }
 $("#btn-refresh-logs").addEventListener("click", loadLogs);
 
+// --- Admin Panel ---
+function resetUserForm() {
+  $("#edit-user-id").value = "";
+  $("#user-form-title").textContent = "Add New User";
+  $("#btn-save-user").textContent = "Create User";
+  $("#u-username").value = "";
+  $("#u-username").disabled = false;
+  $("#u-fullname").value = "";
+  $("#u-password").value = "";
+  $("#pw-hint").textContent = "(Encrypted with PBKDF2-SHA256)";
+  $("#u-active").checked = true;
+  $("#u-active").disabled = false;
+  $$("#u-screens-group input").forEach((c) => {
+    c.checked = c.value === "worklist" || c.value === "viewer";
+    c.disabled = false;
+  });
+  $$("#u-rights-group input").forEach((c) => {
+    c.checked = c.value === "read";
+    c.disabled = false;
+  });
+}
+
+function editUser(u) {
+  $("#edit-user-id").value = u.id;
+  $("#user-form-title").textContent = `Edit User: ${u.username}`;
+  $("#btn-save-user").textContent = "Update User";
+  $("#u-username").value = u.username;
+  $("#u-username").disabled = true;
+  $("#u-fullname").value = u.full_name || "";
+  $("#u-password").value = "";
+  $("#pw-hint").textContent = "(Leave blank to keep existing password)";
+  $("#u-active").checked = Boolean(u.is_active);
+  $("#u-active").disabled = Boolean(u.is_admin);
+  $$("#u-screens-group input").forEach((c) => {
+    c.checked = (u.screens || []).includes(c.value);
+    c.disabled = Boolean(u.is_admin);
+  });
+  $$("#u-rights-group input").forEach((c) => {
+    c.checked = (u.rights || []).includes(c.value);
+    c.disabled = Boolean(u.is_admin);
+  });
+}
+
+async function loadAdminPanel() {
+  if (!hasScreen("admin")) return;
+  try {
+    const [uData, lData, kData] = await Promise.all([
+      api("/api/admin/users"),
+      api("/api/admin/auth-logs?limit=200"),
+      api("/api/admin/odoo-keys"),
+    ]);
+    const tbody = $("#admin-users-tbody");
+    tbody.innerHTML = "";
+    (uData.users || []).forEach((u) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${u.username}</strong> ${u.is_admin ? '<span class="badge badge-ok">ADMIN</span>' : ""}</td>
+        <td>${u.full_name || "-"}</td>
+        <td>${(u.screens || []).join(", ")}</td>
+        <td>${(u.rights || []).join(", ")}</td>
+        <td><span class="badge ${u.is_active ? "badge-ok" : "badge-err"}">${u.is_active ? "Active" : "Disabled"}</span></td>
+        <td style="display:flex;gap:6px;">
+          <button class="btn btn-secondary btn-sm btn-u-edit">Edit</button>
+          ${u.is_admin ? '<span class="badge">Protected</span>' : '<button class="btn btn-danger btn-sm btn-u-del">Delete</button>'}
+        </td>
+      `;
+      tr.querySelector(".btn-u-edit").addEventListener("click", () => editUser(u));
+      const del = tr.querySelector(".btn-u-del");
+      if (del) {
+        del.addEventListener("click", async () => {
+          if (!confirm(`Delete user '${u.username}'?`)) return;
+          await api(`/api/admin/users/${u.id}`, { method: "DELETE" });
+          toast(`User '${u.username}' deleted.`);
+          loadAdminPanel();
+        });
+      }
+      tbody.appendChild(tr);
+    });
+
+    const atbody = $("#auth-logs-tbody");
+    atbody.innerHTML = "";
+    (lData.logs || []).forEach((l) => {
+      const cls =
+        l.action.includes("SUCCESS") || l.action.includes("CREATED")
+          ? "badge-ok"
+          : l.action.includes("FAILED") || l.action.includes("DELETED")
+          ? "badge-err"
+          : "badge-warn";
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${l.timestamp}</td>
+        <td><strong>${l.username}</strong></td>
+        <td><span class="badge ${cls}">${l.action}</span></td>
+        <td>${l.ip_address || "-"}</td>
+        <td>${l.details || "-"}</td>
+      `;
+      atbody.appendChild(tr);
+    });
+
+    const ktbody = $("#odoo-keys-tbody");
+    ktbody.innerHTML = "";
+    (kData.keys || []).forEach((k) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${k.label}</strong></td>
+        <td><code>${k.key_prefix}</code></td>
+        <td>${k.created_at}</td>
+        <td>${k.last_used_at || "Never"}</td>
+        <td><button class="btn btn-danger btn-sm btn-k-rev">Revoke</button></td>
+      `;
+      tr.querySelector(".btn-k-rev").addEventListener("click", async () => {
+        if (!confirm(`Revoke Odoo API key '${k.label}'?`)) return;
+        await api(`/api/admin/odoo-keys/${k.id}`, { method: "DELETE" });
+        toast("Odoo API key revoked.");
+        loadAdminPanel();
+      });
+      ktbody.appendChild(tr);
+    });
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+$("#btn-gen-odoo-key").addEventListener("click", async () => {
+  const label = ($("#odoo-key-label").value || "Odoo Connector").trim();
+  const res = await api("/api/admin/odoo-keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label }),
+  });
+  const box = $("#odoo-new-key-box");
+  box.classList.remove("hidden");
+  box.style.borderColor = "#1f6f43";
+  box.innerHTML = `
+    <strong>Save this API Key now (shown only once):</strong><br/>
+    <code>${res.api_key}</code><br/><br/>
+    <strong>Odoo Read-Only Zoom Viewer URL:</strong><br/>
+    <code>${location.origin}/api/odoo/viewer?api_key=${res.api_key}&amp;patient_id=&lt;PATIENT_ID&gt;</code>
+  `;
+  $("#odoo-key-label").value = "";
+  loadAdminPanel();
+});
+
+$("#btn-refresh-admin").addEventListener("click", loadAdminPanel);
+$("#btn-reset-user-form").addEventListener("click", resetUserForm);
+
+$("#user-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const editId = $("#edit-user-id").value;
+  const screens = $$("#u-screens-group input:checked").map((c) => c.value);
+  const rights = $$("#u-rights-group input:checked").map((c) => c.value);
+  const pw = $("#u-password").value;
+
+  try {
+    if (editId) {
+      const payload = {
+        full_name: $("#u-fullname").value,
+        screens,
+        rights,
+        is_active: $("#u-active").checked,
+      };
+      if (pw) payload.password = pw;
+      await api(`/api/admin/users/${editId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      toast("User updated.");
+    } else {
+      if (!pw || pw.length < 4) {
+        toast("Password must be at least 4 characters.");
+        return;
+      }
+      await api("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: $("#u-username").value.trim(),
+          full_name: $("#u-fullname").value.trim(),
+          password: pw,
+          screens,
+          rights,
+          is_active: $("#u-active").checked,
+        }),
+      });
+      toast("User created.");
+    }
+    resetUserForm();
+    loadAdminPanel();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+// --- Branding (Company Logo & Name) ---
+function applyBranding(b) {
+  const name = (b && b.company_name) || "Medical Imaging Center";
+  const logo = (b && b.company_logo) || "";
+
+  $("#login-hero-company").textContent = name;
+  $("#login-card-company").textContent = name;
+  $("#header-company-name").textContent = name;
+  if ($("#b-company-name")) $("#b-company-name").value = name;
+
+  const hasLogo = Boolean(logo);
+  ["#login-hero-logo", "#login-card-logo", "#header-company-logo", "#b-logo-preview"].forEach((sel) => {
+    const img = $(sel);
+    if (!img) return;
+    if (hasLogo) {
+      img.src = logo;
+      img.classList.remove("hidden");
+    } else {
+      img.removeAttribute("src");
+      img.classList.add("hidden");
+    }
+  });
+  $("#login-hero-logo-fallback")?.classList.toggle("hidden", hasLogo);
+  $("#header-logo-fallback")?.classList.toggle("hidden", hasLogo);
+}
+
+async function loadBranding() {
+  try {
+    const res = await fetch("/api/branding");
+    if (res.ok) applyBranding(await res.json());
+  } catch {}
+}
+
+$("#branding-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append("company_name", $("#b-company-name").value.trim() || "Medical Imaging Center");
+  fd.append("clear_logo", $("#b-clear-logo").checked ? "true" : "false");
+  const file = $("#b-logo-file").files?.[0];
+  if (file) fd.append("logo_file", file);
+
+  const res = await fetch("/api/admin/branding", { method: "POST", body: fd });
+  const data = await res.json();
+  if (!res.ok) {
+    toast(data.detail || "Failed to update branding");
+    return;
+  }
+  applyBranding(data.branding);
+  $("#b-logo-file").value = "";
+  $("#b-clear-logo").checked = false;
+  toast("Company branding updated.");
+});
+
+$("#btn-toggle-pw")?.addEventListener("click", () => {
+  const inp = $("#login-password");
+  inp.type = inp.type === "password" ? "text" : "password";
+});
+
+// --- Guided Tutorial & Welcome Popup ---
+const tourState = { steps: [], idx: 0 };
+
+async function saveTutorialSkipped(skipped) {
+  try {
+    await api("/api/auth/tutorial", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ skipped: Boolean(skipped) }),
+    });
+    if (state.user) state.user.tutorial_skipped = Boolean(skipped);
+  } catch {}
+}
+
+function buildTourSteps() {
+  const all = [
+    {
+      sel: "#tour-brand",
+      title: "Clinic Branding & Workstation",
+      desc: "Displays your clinic logo and name alongside the LOGIQ Totus Web Client.",
+    },
+    {
+      sel: '[data-tab="studies"]',
+      screen: "worklist",
+      title: "Studies Worklist",
+      desc: "View all ultrasound studies received from the GE LOGIQ Totus scanner, search patients, or download PDF reports.",
+    },
+    {
+      sel: "#btn-upload-wrap",
+      right: "create",
+      title: "Import Local DICOM Files",
+      desc: "Upload .dcm files directly from a USB drive or local folder into the workstation.",
+    },
+    {
+      sel: '[data-tab="viewer"]',
+      screen: "viewer",
+      title: "DICOM Viewer & Doctor Editor",
+      desc: "Zoom, adjust Window/Level, play cine loops, measure distances/areas/angles, edit patient notes, and export modified .dcm or PDF.",
+    },
+    {
+      sel: '[data-tab="network"]',
+      screen: "network",
+      title: "Machine & Network Setup",
+      desc: "Configure your GE LOGIQ Totus connection, run C-ECHO tests, and fetch studies directly from the scanner.",
+    },
+    {
+      sel: '[data-tab="logs"]',
+      screen: "logs",
+      title: "DICOM Audit Logs",
+      desc: "Monitor live C-ECHO, C-STORE, C-FIND, and C-MOVE events between the scanner and this PC.",
+    },
+    {
+      sel: '[data-tab="admin"]',
+      screen: "admin",
+      title: "Admin Panel & Odoo Gateway",
+      desc: "Manage users and access rights, upload your company logo, view login/logout logs, and generate Odoo Read-Only API keys.",
+    },
+    {
+      sel: "#scp-pill",
+      title: "Live DICOM Receiver Status",
+      desc: "Shows whether the local DICOM SCP listener is online and ready to receive images from the scanner.",
+    },
+    {
+      sel: "#btn-logout",
+      title: "Account & Sign Out",
+      desc: "Always sign out when leaving the workstation. Every login and logout is recorded for security.",
+    },
+  ];
+  return all.filter((s) => {
+    if (s.screen && !hasScreen(s.screen)) return false;
+    if (s.right && !hasRight(s.right)) return false;
+    const el = document.querySelector(s.sel);
+    return el && !el.classList.contains("hidden") && el.offsetParent !== null;
+  });
+}
+
+function renderTourStep() {
+  const step = tourState.steps[tourState.idx];
+  if (!step) return closeGuidedTour();
+  const el = document.querySelector(step.sel);
+  if (!el) return closeGuidedTour();
+
+  const rect = el.getBoundingClientRect();
+  const pad = 6;
+  const spot = $("#tour-spotlight");
+  spot.style.left = `${Math.max(4, rect.left - pad)}px`;
+  spot.style.top = `${Math.max(4, rect.top - pad)}px`;
+  spot.style.width = `${rect.width + pad * 2}px`;
+  spot.style.height = `${rect.height + pad * 2}px`;
+
+  $("#tour-step-badge").textContent = `Step ${tourState.idx + 1} of ${tourState.steps.length}`;
+  $("#tour-title").textContent = step.title;
+  $("#tour-desc").textContent = step.desc;
+  $("#tour-prev").disabled = tourState.idx === 0;
+  $("#tour-next").textContent = tourState.idx === tourState.steps.length - 1 ? "Finish ✓" : "Next →";
+
+  const tip = $("#tour-tooltip");
+  const arrow = $("#tour-arrow");
+  const tipW = 340;
+  let left = rect.left + rect.width / 2 - tipW / 2;
+  left = Math.max(12, Math.min(window.innerWidth - tipW - 12, left));
+  const placeBelow = rect.bottom + 18 + 200 < window.innerHeight;
+  const top = placeBelow ? rect.bottom + 16 : Math.max(12, rect.top - 210);
+
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+
+  const arrowLeft = Math.max(18, Math.min(tipW - 30, rect.left + rect.width / 2 - left - 6));
+  arrow.style.left = `${arrowLeft}px`;
+  if (placeBelow) {
+    arrow.style.top = "-7px";
+    arrow.style.bottom = "";
+    arrow.style.transform = "rotate(45deg)";
+  } else {
+    arrow.style.top = "";
+    arrow.style.bottom = "-7px";
+    arrow.style.transform = "rotate(225deg)";
+  }
+}
+
+function startGuidedTour() {
+  tourState.steps = buildTourSteps();
+  if (!tourState.steps.length) return;
+  tourState.idx = 0;
+  $("#chk-skip-tutorial-tour").checked = Boolean(state.user?.tutorial_skipped);
+  $("#tour-overlay").classList.remove("hidden");
+  renderTourStep();
+}
+
+async function closeGuidedTour() {
+  const skipChecked = $("#chk-skip-tutorial-tour").checked;
+  $("#tour-overlay").classList.add("hidden");
+  if (skipChecked) await saveTutorialSkipped(true);
+}
+
+$("#tour-next").addEventListener("click", () => {
+  if (tourState.idx < tourState.steps.length - 1) {
+    tourState.idx += 1;
+    renderTourStep();
+  } else {
+    closeGuidedTour();
+  }
+});
+$("#tour-prev").addEventListener("click", () => {
+  if (tourState.idx > 0) {
+    tourState.idx -= 1;
+    renderTourStep();
+  }
+});
+$("#tour-skip").addEventListener("click", closeGuidedTour);
+$("#tour-close-x").addEventListener("click", closeGuidedTour);
+$("#btn-start-tour").addEventListener("click", startGuidedTour);
+window.addEventListener("resize", () => {
+  if (!$("#tour-overlay").classList.contains("hidden")) renderTourStep();
+});
+
+$("#btn-welcome-start").addEventListener("click", async () => {
+  const skip = $("#chk-skip-tutorial-welcome").checked;
+  $("#tutorial-welcome-modal").classList.add("hidden");
+  if (skip) await saveTutorialSkipped(true);
+  startGuidedTour();
+});
+$("#btn-welcome-skip").addEventListener("click", async () => {
+  const skip = $("#chk-skip-tutorial-welcome").checked;
+  $("#tutorial-welcome-modal").classList.add("hidden");
+  if (skip) await saveTutorialSkipped(true);
+});
+
+// --- Auth Gatekeeper ---
+function applyPermissions(user) {
+  state.user = user;
+  $("#current-user-pill").textContent = `${user.username}${user.is_admin ? " (Admin)" : ""}`;
+
+  // Show/hide nav tabs by screen permission
+  const tabScreenMap = { studies: "worklist", viewer: "viewer", network: "network", logs: "logs", admin: "admin" };
+  let firstAllowedTab = null;
+  $$(".nav-step").forEach((btn) => {
+    const scr = tabScreenMap[btn.dataset.tab];
+    const allowed = hasScreen(scr);
+    btn.classList.toggle("hidden", !allowed);
+    if (allowed && !firstAllowedTab) firstAllowedTab = btn.dataset.tab;
+  });
+  $$(".step-line[data-screen-line]").forEach((line) => {
+    line.classList.toggle("hidden", !hasScreen(line.dataset.screenLine));
+  });
+
+  // Hide/disable action buttons based on CRUD rights
+  $("#btn-upload-wrap").classList.toggle("hidden", !hasRight("create"));
+  $("#btn-save-edits").classList.toggle("hidden", !hasRight("write"));
+  const metaBtn = $("#study-meta-form button[type='submit']");
+  if (metaBtn) metaBtn.classList.toggle("hidden", !hasRight("write"));
+  const cfgBtn = $("#config-form button[type='submit']");
+  if (cfgBtn) cfgBtn.classList.toggle("hidden", !hasRight("write"));
+
+  if (firstAllowedTab) switchTab(firstAllowedTab);
+}
+
+function showLogin() {
+  state.user = null;
+  if (state.ws) {
+    try { state.ws.close(); } catch {}
+    state.ws = null;
+  }
+  $("#tutorial-welcome-modal").classList.add("hidden");
+  $("#tour-overlay").classList.add("hidden");
+  $("#app-shell").classList.add("hidden");
+  $("#login-screen").classList.remove("hidden");
+  $("#login-password").value = "";
+}
+
+function enterApp(user) {
+  $("#login-error").classList.add("hidden");
+  $("#login-screen").classList.add("hidden");
+  $("#app-shell").classList.remove("hidden");
+  applyPermissions(user);
+  loadStatus();
+  if (hasScreen("worklist")) loadStudies();
+  connectWebSocket();
+  if (!user.tutorial_skipped) {
+    $("#chk-skip-tutorial-welcome").checked = false;
+    $("#tutorial-welcome-modal").classList.remove("hidden");
+  }
+}
+
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const errEl = $("#login-error");
+  errEl.classList.add("hidden");
+  try {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: $("#login-username").value.trim(),
+        password: $("#login-password").value,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      errEl.textContent = data.detail || "Login failed";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    enterApp(data.user);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+});
+
+$("#btn-logout").addEventListener("click", async () => {
+  try {
+    await fetch("/api/auth/logout", { method: "POST" });
+  } catch {}
+  showLogin();
+});
+
+async function checkSession() {
+  await loadBranding();
+  try {
+    const res = await fetch("/api/auth/me");
+    if (res.ok) {
+      const data = await res.json();
+      enterApp(data.user);
+      return;
+    }
+  } catch {}
+  showLogin();
+}
+
 // Init
-loadStatus();
-loadStudies();
-connectWebSocket();
+checkSession();

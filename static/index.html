@@ -7,43 +7,106 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- LOGIN GATEKEEPER -->
+  <div id="login-screen" class="login-screen">
+    <div class="login-shell">
+      <div class="login-hero">
+        <div class="login-hero-top">
+          <div class="company-logo-wrap" id="login-hero-logo-wrap">
+            <img id="login-hero-logo" class="company-logo-img hidden" alt="Company Logo" />
+            <div id="login-hero-logo-fallback" class="ge-badge lg">GE</div>
+          </div>
+          <div>
+            <div class="hero-company" id="login-hero-company">Medical Imaging Center</div>
+            <div class="hero-product">LOGIQ Totus Web Client</div>
+          </div>
+        </div>
+        <h2 class="hero-headline">Clinical Ultrasound Imaging, Diagnostics &amp; Reporting</h2>
+        <p class="hero-desc">
+          Receive live DICOM studies and cine loops directly from your GE LOGIQ Totus scanner,
+          perform calibrated measurements, and generate diagnostic PDF reports locally.
+        </p>
+        <div class="hero-features">
+          <div class="hero-feat"><span>📡</span> Direct DICOM C-STORE / C-ECHO / Query-Retrieve</div>
+          <div class="hero-feat"><span>📏</span> Calibrated Measurements, Annotations &amp; PDF Reports</div>
+          <div class="hero-feat"><span>🔐</span> Role-Based Access Control &amp; Odoo Read-Only Gateway</div>
+        </div>
+        <div class="hero-footer">Local Clinical PACS • Encrypted Authentication</div>
+      </div>
+
+      <div class="login-card">
+        <div class="login-card-hdr">
+          <img id="login-card-logo" class="company-logo-img sm hidden" alt="Logo" />
+          <div>
+            <div class="brand-title" id="login-card-company">Medical Imaging Center</div>
+            <div class="brand-sub">Sign in to LOGIQ Totus Web Client</div>
+          </div>
+        </div>
+        <form id="login-form" class="meta-form">
+          <label>Username
+            <input type="text" id="login-username" name="username" required autocomplete="username" placeholder="Enter your username" />
+          </label>
+          <label>Password
+            <div class="pw-wrap">
+              <input type="password" id="login-password" name="password" required autocomplete="current-password" placeholder="Enter your password" />
+              <button type="button" id="btn-toggle-pw" class="pw-toggle" title="Show/Hide Password">👁️</button>
+            </div>
+          </label>
+          <div id="login-error" class="login-error hidden"></div>
+          <button type="submit" class="btn btn-primary btn-lg full-width">Sign In to Workstation</button>
+        </form>
+        <div class="login-security-note">Protected by PBKDF2-SHA256 encryption &amp; audit logging</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden">
   <header class="topbar">
-    <div class="brand">
-      <div class="ge-badge">GE</div>
+    <div class="brand" id="tour-brand">
+      <img id="header-company-logo" class="company-logo-img header hidden" alt="Company Logo" />
+      <div id="header-logo-fallback" class="ge-badge">GE</div>
       <div>
-        <div class="brand-title">LOGIQ Totus Web DICOM</div>
-        <div class="brand-sub">Local Ultrasound PACS, Viewer &amp; Doctor Editor</div>
+        <div class="brand-company" id="header-company-name">Medical Imaging Center</div>
+        <div class="brand-title">LOGIQ Totus Web Client</div>
       </div>
     </div>
 
     <nav class="step-nav" id="main-nav">
-      <button class="nav-step active" data-tab="studies">
+      <button class="nav-step active" data-tab="studies" data-screen="worklist">
         <span class="step-icon">📋</span>
         <span>Worklist</span>
       </button>
-      <div class="step-line"></div>
-      <button class="nav-step" data-tab="viewer">
+      <div class="step-line" data-screen-line="worklist"></div>
+      <button class="nav-step" data-tab="viewer" data-screen="viewer">
         <span class="step-icon">🩻</span>
         <span>Viewer &amp; Editor</span>
       </button>
-      <div class="step-line"></div>
-      <button class="nav-step" data-tab="network">
+      <div class="step-line" data-screen-line="viewer"></div>
+      <button class="nav-step" data-tab="network" data-screen="network">
         <span class="step-icon">📡</span>
         <span>Machine &amp; Network</span>
       </button>
-      <div class="step-line"></div>
-      <button class="nav-step" data-tab="logs">
+      <div class="step-line" data-screen-line="network"></div>
+      <button class="nav-step" data-tab="logs" data-screen="logs">
         <span class="step-icon">🧾</span>
         <span>DICOM Logs</span>
+      </button>
+      <div class="step-line" data-screen-line="admin"></div>
+      <button class="nav-step" data-tab="admin" data-screen="admin">
+        <span class="step-icon">🛡️</span>
+        <span>Admin Panel</span>
       </button>
     </nav>
 
     <div class="topbar-right">
       <div id="scp-pill" class="status-pill offline">SCP: Checking...</div>
-      <label class="btn btn-secondary btn-sm upload-btn">
+      <label class="btn btn-secondary btn-sm upload-btn" id="btn-upload-wrap">
         + Import .DCM
         <input type="file" id="dcm-upload-input" accept=".dcm,.dicom,application/dicom" multiple hidden />
       </label>
+      <button class="btn btn-secondary btn-sm" id="btn-start-tour" title="Start Guided Tutorial">? Tour</button>
+      <div id="current-user-pill" class="status-pill">User: -</div>
+      <button class="btn btn-danger btn-sm" id="btn-logout">Logout</button>
     </div>
   </header>
 
@@ -295,7 +358,185 @@
         </table>
       </div>
     </section>
+
+    <!-- TAB 5: ADMIN PANEL -->
+    <section id="tab-admin" class="tab-panel">
+      <div class="panel-header">
+        <div>
+          <h1>Admin Panel — Users, Access Rights &amp; Login Audit</h1>
+          <p class="muted">Create and manage user accounts, screen permissions, CRUD rights, and monitor login/logout activity.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-refresh-admin">Refresh</button>
+      </div>
+
+      <div class="card" style="margin-bottom: 16px;">
+        <h2 style="margin-top:0;">Company / Clinic Branding (Shown on Login &amp; Header)</h2>
+        <form id="branding-form" class="branding-grid">
+          <label>Company / Clinic Name
+            <input type="text" id="b-company-name" placeholder="e.g. SIHDC Medical Center" required />
+          </label>
+          <label>Company Logo (PNG / JPG / SVG, max 2 MB)
+            <input type="file" id="b-logo-file" accept="image/*" />
+          </label>
+          <div class="branding-preview-wrap">
+            <img id="b-logo-preview" class="company-logo-img hidden" alt="Preview" />
+            <label class="chk"><input type="checkbox" id="b-clear-logo" /> Remove Logo</label>
+          </div>
+          <div style="display:flex;align-items:flex-end;">
+            <button type="submit" class="btn btn-primary">Save Branding</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="admin-grid">
+        <div class="card">
+          <h2 id="user-form-title">Add New User</h2>
+          <form id="user-form" class="meta-form">
+            <input type="hidden" id="edit-user-id" value="" />
+            <div class="form-row-2">
+              <label>Username
+                <input type="text" id="u-username" required placeholder="e.g. dr_sharma" />
+              </label>
+              <label>Full Name
+                <input type="text" id="u-fullname" placeholder="e.g. Dr. Sharma" />
+              </label>
+            </div>
+            <label>Password <span class="muted" id="pw-hint">(Encrypted with PBKDF2-SHA256)</span>
+              <input type="password" id="u-password" placeholder="Min 4 characters" />
+            </label>
+
+            <div class="perm-section">
+              <div class="perm-title">Allowed Screens</div>
+              <div class="checkbox-grid" id="u-screens-group">
+                <label class="chk"><input type="checkbox" value="worklist" checked /> Worklist</label>
+                <label class="chk"><input type="checkbox" value="viewer" checked /> Viewer &amp; Editor</label>
+                <label class="chk"><input type="checkbox" value="network" /> Machine &amp; Network</label>
+                <label class="chk"><input type="checkbox" value="logs" /> DICOM Logs</label>
+                <label class="chk"><input type="checkbox" value="admin" /> Admin Panel</label>
+              </div>
+            </div>
+
+            <div class="perm-section">
+              <div class="perm-title">Access Rights</div>
+              <div class="checkbox-grid" id="u-rights-group">
+                <label class="chk"><input type="checkbox" value="read" checked /> Read</label>
+                <label class="chk"><input type="checkbox" value="create" /> Create</label>
+                <label class="chk"><input type="checkbox" value="write" /> Write</label>
+                <label class="chk"><input type="checkbox" value="delete" /> Delete</label>
+              </div>
+            </div>
+
+            <label class="chk"><input type="checkbox" id="u-active" checked /> Account Active</label>
+
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary" id="btn-save-user">Create User</button>
+              <button type="button" class="btn btn-secondary" id="btn-reset-user-form">Reset</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card table-card">
+          <div class="card-subhdr">Registered Users</div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Full Name</th>
+                <th>Screens</th>
+                <th>Rights</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 16px;">
+        <h2 style="margin-top:0;">Odoo API Connector Gateway (Odoo 12 – Latest • Read-Only &amp; Zoom-Only)</h2>
+        <p class="muted">Generate an API Key so any Odoo version (12, 13, 14, 15, 16, 17, 18+) can open patient images in Read-Only Zoom-Only mode without edit or delete access.</p>
+        <div class="search-row" style="margin: 10px 0;">
+          <input type="text" id="odoo-key-label" placeholder="Key Label (e.g. Odoo Production)" />
+          <button type="button" class="btn btn-primary" id="btn-gen-odoo-key">Generate Odoo API Key</button>
+        </div>
+        <div id="odoo-new-key-box" class="result-box hidden"></div>
+        <table class="data-table" style="margin-top: 10px;">
+          <thead>
+            <tr>
+              <th>Label</th>
+              <th>Key Prefix</th>
+              <th>Created (UTC)</th>
+              <th>Last Used</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="odoo-keys-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card table-card" style="margin-top: 16px;">
+        <div class="card-subhdr">Login &amp; Logout Activity Logger</div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Timestamp (UTC)</th>
+              <th>Username</th>
+              <th>Action</th>
+              <th>IP Address</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="auth-logs-tbody"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
+  </div>
+
+  <!-- WELCOME TUTORIAL POPUP -->
+  <div id="tutorial-welcome-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-badge">WELCOME</div>
+      <h2>Welcome to LOGIQ Totus Web Client</h2>
+      <p class="muted" style="line-height:1.55;">
+        Would you like a quick guided walkthrough pointing out the main screens and tools available for your account?
+      </p>
+      <label class="chk" style="margin: 14px 0;">
+        <input type="checkbox" id="chk-skip-tutorial-welcome" />
+        Skip tutorial and don't show this message again
+      </label>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" id="btn-welcome-skip">Skip</button>
+        <button type="button" class="btn btn-primary" id="btn-welcome-start">Start Guided Tour</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INTERACTIVE SPOTLIGHT TOUR OVERLAY -->
+  <div id="tour-overlay" class="tour-overlay hidden">
+    <div id="tour-spotlight" class="tour-spotlight"></div>
+    <div id="tour-tooltip" class="tour-tooltip">
+      <div id="tour-arrow" class="tour-arrow"></div>
+      <div class="tour-step-hdr">
+        <span id="tour-step-badge" class="badge badge-ok">Step 1 of 5</span>
+        <button type="button" id="tour-close-x" class="tour-x" title="Close">&times;</button>
+      </div>
+      <h3 id="tour-title" style="margin:6px 0;"></h3>
+      <p id="tour-desc" class="muted" style="line-height:1.5;margin-bottom:12px;"></p>
+      <label class="chk" style="margin-bottom:12px;">
+        <input type="checkbox" id="chk-skip-tutorial-tour" />
+        Don't show this tutorial again
+      </label>
+      <div class="btn-row" style="justify-content:space-between;">
+        <button type="button" class="btn btn-secondary btn-sm" id="tour-prev">← Back</button>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="tour-skip">Skip Tour</button>
+          <button type="button" class="btn btn-primary btn-sm" id="tour-next">Next →</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script src="/app.js"></script>
 </body>

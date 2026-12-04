@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GE LOGIQ Totus — Read-Only Viewer (Odoo Gateway)</title>
+  <style>
+    :root {
+      --bg: #0d1217; --surface: #151c24; --surface-2: #1c2530;
+      --border: #2a3644; --text: #e6edf3; --muted: #8b9bb0; --accent: #00a8e8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg); color: var(--text); height: 100vh;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .hdr {
+      height: 52px; background: #0a0e12; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 10px;
+    }
+    .hdr-left { display: flex; align-items: center; gap: 10px; }
+    .badge-ro {
+      padding: 3px 9px; border-radius: 12px; font-size: 11px; font-weight: 700;
+      background: rgba(0, 168, 232, 0.15); color: #58d5ff; border: 1px solid #0077a8;
+    }
+    .controls { display: flex; align-items: center; gap: 6px; }
+    .btn {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 5px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { background: #263241; }
+    select {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 5px; padding: 5px 8px; font-size: 12px;
+    }
+    .layout { flex: 1; display: grid; grid-template-columns: 165px 1fr; overflow: hidden; }
+    .strip {
+      background: var(--surface); border-right: 1px solid var(--border);
+      overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .thumb {
+      border: 2px solid var(--border); border-radius: 6px; padding: 4px;
+      background: #000; cursor: pointer;
+    }
+    .thumb.active { border-color: var(--accent); }
+    .thumb img { width: 100%; height: 92px; object-fit: contain; display: block; }
+    .thumb-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; padding-top: 3px; }
+    .stage { position: relative; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    canvas { display: block; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    .ov-tl, .ov-tr {
+      position: absolute; pointer-events: none; font-size: 12px; line-height: 1.45;
+      font-family: Consolas, monospace; text-shadow: 0 1px 3px #000; color: #d8e6f3;
+    }
+    .ov-tl { top: 10px; left: 12px; }
+    .ov-tr { top: 10px; right: 12px; text-align: right; }
+    .err-box { padding: 24px; color: #ff7b72; text-align: center; font-size: 14px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="hdr">
+    <div class="hdr-left">
+      <strong>GE LOGIQ Totus</strong>
+      <span class="badge-ro">READ-ONLY • ZOOM ONLY</span>
+      <select id="study-select" class="hidden"></select>
+    </div>
+    <div class="controls">
+      <button class="btn" id="btn-zoom-in">+ Zoom In</button>
+      <button class="btn" id="btn-zoom-out">- Zoom Out</button>
+      <button class="btn" id="btn-zoom-reset">↺ Reset (100%)</button>
+      <span id="cine-wrap" class="controls hidden">
+        <button class="btn" id="btn-cine">▶ Play Cine</button>
+        <input type="range" id="cine-range" min="0" max="0" value="0" />
+        <span id="cine-lbl" style="font-size:12px;color:#8b9bb0;">1/1</span>
+      </span>
+    </div>
+  </header>
+
+  <div id="err-box" class="err-box hidden"></div>
+
+  <div class="layout" id="main-layout">
+    <aside class="strip" id="strip"></aside>
+    <div class="stage" id="stage">
+      <canvas id="cv"></canvas>
+      <div class="ov-tl" id="ov-tl"></div>
+      <div class="ov-tr" id="ov-tr"></div>
+    </div>
+  </div>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const API_KEY = qs.get("api_key") || "";
+    const STUDY_UID = qs.get("study_uid") || "";
+    const PATIENT_ID = qs.get("patient_id") || "";
+    const ACCESSION = qs.get("accession_number") || "";
+
+    const st = {
+      study: null,
+      instances: [],
+      inst: null,
+      frame: 0,
+      cineTimer: null,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      img: null,
+      drag: false,
+      start: { x: 0, y: 0, px: 0, py: 0 },
+    };
+
+    const cv = document.getElementById("cv");
+    const ctx = cv.getContext("2d");
+
+    function showErr(msg) {
+      document.getElementById("main-layout").classList.add("hidden");
+      const box = document.getElementById("err-box");
+      box.classList.remove("hidden");
+      box.textContent = msg;
+    }
+
+    async function apiGet(url) {
+      const sep = url.includes("?") ? "&" : "?";
+      const r = await fetch(`${url}${sep}api_key=${encodeURIComponent(API_KEY)}`);
+      if (!r.ok) throw new Error(`Access denied or not found (HTTP ${r.status})`);
+      return r.json();
+    }
+
+    function resize() {
+      const stage = document.getElementById("stage");
+      cv.width = stage.clientWidth;
+      cv.height = stage.clientHeight;
+      draw();
+    }
+    window.addEventListener("resize", resize);
+
+    function draw() {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      if (!st.img || !st.inst) return;
+      const fit = Math.min(cv.width / st.img.width, cv.height / st.img.height) * 0.94;
+      const scale = fit * st.zoom;
+      const ox = (cv.width - st.img.width * scale) / 2 + st.panX;
+      const oy = (cv.height - st.img.height * scale) / 2 + st.panY;
+      ctx.drawImage(st.img, ox, oy, st.img.width * scale, st.img.height * scale);
+
+      document.getElementById("ov-tl").innerHTML =
+        `<strong>${st.study.patient_name || "Unknown"}</strong> (${st.study.patient_id || "-"})<br/>` +
+        `${st.study.study_date || ""} • ${st.study.study_description || ""}`;
+      document.getElementById("ov-tr").textContent = `Zoom: ${Math.round(st.zoom * 100)}%`;
+    }
+
+    function loadFrame() {
+      if (!st.inst) return;
+      const img = new Image();
+      img.onload = () => { st.img = img; draw(); };
+      img.src = `/api/odoo/instances/${encodeURIComponent(st.inst.sop_instance_uid)}/frame/${st.frame}?api_key=${encodeURIComponent(API_KEY)}`;
+    }
+
+    function stopCine() {
+      if (st.cineTimer) { clearInterval(st.cineTimer); st.cineTimer = null; }
+      document.getElementById("btn-cine").textContent = "▶ Play Cine";
+    }
+
+    function selectInstance(inst) {
+      stopCine();
+      st.inst = inst;
+      st.frame = 0;
+      st.zoom = 1;
+      st.panX = 0;
+      st.panY = 0;
+      document.querySelectorAll(".thumb").forEach((el) => el.classList.toggle("active", el.dataset.uid === inst.sop_instance_uid));
+      const nf = Number(inst.number_of_frames || 1);
+      const cw = document.getElementById("cine-wrap");
+      if (nf > 1) {
+        cw.classList.remove("hidden");
+        document.getElementById("cine-range").max = nf - 1;
+        document.getElementById("cine-range").value = 0;
+        document.getElementById("cine-lbl").textContent = `1/${nf}`;
+      } else {
+        cw.classList.add("hidden");
+      }
+      loadFrame();
+    }
+
+    async function loadStudy(uid) {
+      const data = await apiGet(`/api/odoo/studies/${encodeURIComponent(uid)}`);
+      st.study = data.study;
+      st.instances = data.instances || [];
+      const strip = document.getElementById("strip");
+      strip.innerHTML = "";
+      st.instances.forEach((inst, i) => {
+        const d = document.createElement("div");
+        d.className = "thumb";
+        d.dataset.uid = inst.sop_instance_uid;
+        d.innerHTML = `
+          <img src="/api/odoo/instances/${encodeURIComponent(inst.sop_instance_uid)}/frame/0?api_key=${encodeURIComponent(API_KEY)}" />
+          <div class="thumb-meta"><span>#${inst.instance_number || i + 1}</span><span>${inst.number_of_frames > 1 ? `🎬 ${inst.number_of_frames}f` : `${inst.columns}×${inst.rows}`}</span></div>
+        `;
+        d.addEventListener("click", () => selectInstance(inst));
+        strip.appendChild(d);
+      });
+      if (st.instances.length) selectInstance(st.instances[0]);
+      resize();
+    }
+
+    // Zoom & Pan ONLY
+    document.getElementById("btn-zoom-in").addEventListener("click", () => { st.zoom = Math.min(8, st.zoom * 1.25); draw(); });
+    document.getElementById("btn-zoom-out").addEventListener("click", () => { st.zoom = Math.max(0.25, st.zoom * 0.8); draw(); });
+    document.getElementById("btn-zoom-reset").addEventListener("click", () => { st.zoom = 1; st.panX = 0; st.panY = 0; draw(); });
+
+    cv.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      st.zoom = Math.max(0.25, Math.min(8, st.zoom * (e.deltaY < 0 ? 1.12 : 0.88)));
+      draw();
+    });
+    cv.addEventListener("mousedown", (e) => {
+      st.drag = true;
+      st.start = { x: e.clientX, y: e.clientY, px: st.panX, py: st.panY };
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!st.drag) return;
+      st.panX = st.start.px + (e.clientX - st.start.x);
+      st.panY = st.start.py + (e.clientY - st.start.y);
+      draw();
+    });
+    window.addEventListener("mouseup", () => { st.drag = false; });
+
+    document.getElementById("btn-cine").addEventListener("click", () => {
+      if (!st.inst) return;
+      if (st.cineTimer) return stopCine();
+      const nf = Number(st.inst.number_of_frames || 1);
+      document.getElementById("btn-cine").textContent = "⏸ Pause";
+      st.cineTimer = setInterval(() => {
+        st.frame = (st.frame + 1) % nf;
+        document.getElementById("cine-range").value = st.frame;
+        document.getElementById("cine-lbl").textContent = `${st.frame + 1}/${nf}`;
+        loadFrame();
+      }, 110);
+    });
+    document.getElementById("cine-range").addEventListener("input", (e) => {
+      stopCine();
+      st.frame = Number(e.target.value);
+      const nf = Number(st.inst?.number_of_frames || 1);
+      document.getElementById("cine-lbl").textContent = `${st.frame + 1}/${nf}`;
+      loadFrame();
+    });
+
+    (async function init() {
+      if (!API_KEY) return showErr("Missing api_key parameter.");
+      try {
+        if (STUDY_UID) {
+          await loadStudy(STUDY_UID);
+        } else {
+          const p = new URLSearchParams();
+          if (PATIENT_ID) p.set("patient_id", PATIENT_ID);
+          if (ACCESSION) p.set("accession_number", ACCESSION);
+          const res = await apiGet(`/api/odoo/studies?${p.toString()}`);
+          const list = res.studies || [];
+          if (!list.length) return showErr("No matching ultrasound studies found.");
+          if (list.length > 1) {
+            const sel = document.getElementById("study-select");
+            sel.classList.remove("hidden");
+            list.forEach((s) => {
+              const opt = document.createElement("option");
+              opt.value = s.study_instance_uid;
+              opt.textContent = `${s.patient_name} (${s.study_date || "-"}) - ${s.study_description || s.modality}`;
+              sel.appendChild(opt);
+            });
+            sel.addEventListener("change", () => loadStudy(sel.value));
+          }
+          await loadStudy(list[0].study_instance_uid);
+        }
+      } catch (err) {
+        showErr(err.message);
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -10,11 +10,14 @@ from pathlib import Path
 from typing import Any
 
 import pydicom
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import Response
+import base64
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app import auth
 from app import database as db
 from app.config import BASE_DIR, RuntimeConfig, load_runtime_config, save_runtime_config
 from app.dicom_engine import (
@@ -82,12 +85,19 @@ async def lifespan(app: FastAPI):
     global main_loop
     main_loop = asyncio.get_running_loop()
     db.init_db()
+    auth.ensure_default_admin()
     scp_manager.start()
     yield
     scp_manager.stop()
 
 
 app = FastAPI(title="GE LOGIQ Totus Web DICOM Workstation", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
 
 
 def _get_local_ipv4_addresses() -> list[str]:
@@ -140,8 +150,349 @@ class MachineFetchPayload(BaseModel):
     study_instance_uid: str
 
 
+class LoginPayload(BaseModel):
+    username: str
+    password: str
+
+
+class UserCreatePayload(BaseModel):
+    username: str
+    full_name: str = ""
+    password: str
+    screens: list[str] = ["worklist", "viewer"]
+    rights: list[str] = ["read"]
+    is_active: bool = True
+
+
+class UserUpdatePayload(BaseModel):
+    full_name: str | None = None
+    password: str | None = None
+    screens: list[str] | None = None
+    rights: list[str] | None = None
+    is_active: bool | None = None
+
+
+@app.get("/api/health")
+def health_check():
+    return {"ok": True}
+
+
+@app.get("/api/branding")
+def get_branding():
+    return db.get_branding()
+
+
+class TutorialPayload(BaseModel):
+    skipped: bool = True
+
+
+@app.post("/api/auth/tutorial")
+def update_tutorial_preference(
+    payload: TutorialPayload,
+    user: dict[str, Any] = Depends(auth.get_current_user),
+):
+    db.set_user_tutorial_skipped(user["id"], payload.skipped)
+    return {"ok": True, "tutorial_skipped": payload.skipped}
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginPayload, request: Request):
+    ip = request.client.host if request.client else ""
+    username = payload.username.strip()
+    user = db.get_user_by_username(username)
+    if not user or not user.get("is_active") or not auth.verify_password(
+        payload.password, user.get("password_hash", "")
+    ):
+        db.add_auth_log(username or "<empty>", "LOGIN_FAILED", ip, "Invalid credentials or inactive user")
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    token = auth.create_user_session(user["id"], ip)
+    db.add_auth_log(username, "LOGIN_SUCCESS", ip, "User logged in")
+    safe_user = {k: v for k, v in user.items() if k != "password_hash"}
+    resp = JSONResponse({"ok": True, "user": safe_user})
+    resp.set_cookie(
+        key=auth.SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=auth.SESSION_TTL_HOURS * 3600,
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request):
+    ip = request.client.host if request.client else ""
+    token = auth.extract_token_from_request(request)
+    if token:
+        user = db.get_session_user(token)
+        if user:
+            db.add_auth_log(user["username"], "LOGOUT", ip, "User logged out")
+        db.delete_session(token)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.SESSION_COOKIE_NAME)
+    return resp
+
+
+@app.get("/api/auth/me")
+def auth_me(user: dict[str, Any] = Depends(auth.get_current_user)):
+    return {"ok": True, "user": user}
+
+
+@app.get("/api/admin/users")
+def admin_list_users(user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True))):
+    return {"users": db.list_users()}
+
+
+@app.post("/api/admin/users")
+def admin_create_user(
+    payload: UserCreatePayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="create", admin_only=True)),
+):
+    uname = payload.username.strip()
+    if not uname or len(payload.password) < 4:
+        raise HTTPException(status_code=400, detail="Username and password (min 4 chars) are required")
+    if db.get_user_by_username(uname):
+        raise HTTPException(status_code=409, detail="Username already exists")
+    screens = [s for s in payload.screens if s in auth.ALL_SCREENS]
+    rights = [r for r in payload.rights if r in auth.ALL_RIGHTS]
+    created = db.create_user(
+        username=uname,
+        full_name=payload.full_name,
+        password_hash=auth.hash_password(payload.password),
+        screens=screens,
+        rights=rights,
+        is_admin=False,
+        is_active=payload.is_active,
+    )
+    db.add_auth_log(user["username"], "USER_CREATED", "", f"Created user '{uname}' (screens={screens}, rights={rights})")
+    return {"ok": True, "user": created}
+
+
+@app.put("/api/admin/users/{user_id}")
+def admin_update_user(
+    user_id: int,
+    payload: UserUpdatePayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="write", admin_only=True)),
+):
+    pw_hash = auth.hash_password(payload.password) if payload.password else None
+    screens = [s for s in payload.screens if s in auth.ALL_SCREENS] if payload.screens is not None else None
+    rights = [r for r in payload.rights if r in auth.ALL_RIGHTS] if payload.rights is not None else None
+    updated = db.update_user(
+        user_id=user_id,
+        full_name=payload.full_name,
+        password_hash=pw_hash,
+        screens=screens,
+        rights=rights,
+        is_active=payload.is_active,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found")
+    db.add_auth_log(user["username"], "USER_UPDATED", "", f"Updated user '{updated['username']}'")
+    return {"ok": True, "user": updated}
+
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(
+    user_id: int,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="delete", admin_only=True)),
+):
+    target = db.get_user_by_id(user_id)
+    ok, msg = db.delete_user(user_id)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.add_auth_log(user["username"], "USER_DELETED", "", f"Deleted user '{target['username'] if target else user_id}'")
+    return {"ok": True, "message": msg}
+
+
+@app.get("/api/admin/auth-logs")
+def admin_auth_logs(
+    limit: int = 200,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True)),
+):
+    return {"logs": db.list_auth_logs(limit)}
+
+
+class OdooKeyCreatePayload(BaseModel):
+    label: str = "Odoo Connector"
+
+
+@app.get("/api/admin/odoo-keys")
+def admin_list_odoo_keys(
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True)),
+):
+    return {"keys": db.list_odoo_api_keys()}
+
+
+@app.post("/api/admin/odoo-keys")
+def admin_create_odoo_key(
+    payload: OdooKeyCreatePayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="create", admin_only=True)),
+):
+    raw_key, record = auth.generate_odoo_api_key(payload.label or "Odoo Connector")
+    db.add_auth_log(user["username"], "ODOO_KEY_CREATED", "", f"Created Odoo API key '{record['label']}'")
+    return {"ok": True, "api_key": raw_key, "record": record}
+
+
+@app.delete("/api/admin/odoo-keys/{key_id}")
+def admin_delete_odoo_key(
+    key_id: int,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="delete", admin_only=True)),
+):
+    ok = db.delete_odoo_api_key(key_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="API key not found")
+    db.add_auth_log(user["username"], "ODOO_KEY_REVOKED", "", f"Revoked Odoo API key #{key_id}")
+    return {"ok": True}
+
+
+@app.post("/api/admin/branding")
+async def admin_update_branding(
+    company_name: str = Form("Medical Imaging Center"),
+    clear_logo: bool = Form(False),
+    logo_file: UploadFile | None = File(default=None),
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="write", admin_only=True)),
+):
+    logo_data_url: str | None = None
+    if clear_logo:
+        logo_data_url = ""
+    elif logo_file is not None and logo_file.filename:
+        raw = await logo_file.read()
+        if len(raw) > 2 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Logo file must be under 2 MB")
+        ctype = logo_file.content_type or "image/png"
+        if not ctype.startswith("image/"):
+            raise HTTPException(status_code=400, detail="Invalid image file")
+        b64 = base64.b64encode(raw).decode("ascii")
+        logo_data_url = f"data:{ctype};base64,{b64}"
+
+    branding = db.save_branding(company_name=company_name, company_logo=logo_data_url)
+    db.add_auth_log(user["username"], "BRANDING_UPDATED", "", f"Updated company branding: '{branding['company_name']}'")
+    return {"ok": True, "branding": branding}
+
+
+# --- Odoo Universal Read-Only & Zoom-Only Gateway (Odoo 12 - 18+) ---
+
+@app.get("/api/odoo/ping")
+def odoo_ping(key_info: dict[str, Any] = Depends(auth.require_odoo_api_key)):
+    return {
+        "ok": True,
+        "gateway": "GE LOGIQ Totus Odoo Connector",
+        "mode": "read_only_zoom",
+        "key_label": key_info["label"],
+    }
+
+
+@app.get("/api/odoo/studies")
+def odoo_list_studies(
+    patient_id: str = "",
+    patient_name: str = "",
+    accession_number: str = "",
+    search: str = "",
+    key_info: dict[str, Any] = Depends(auth.require_odoo_api_key),
+):
+    all_studies = db.list_studies(search)
+    filtered = []
+    for s in all_studies:
+        if patient_id and (s.get("patient_id") or "").lower() != patient_id.strip().lower():
+            continue
+        if patient_name and patient_name.strip().lower() not in (s.get("patient_name") or "").lower():
+            continue
+        if accession_number and (s.get("accession_number") or "").lower() != accession_number.strip().lower():
+            continue
+        filtered.append(
+            {
+                "study_instance_uid": s["study_instance_uid"],
+                "patient_name": s.get("patient_name", ""),
+                "patient_id": s.get("patient_id", ""),
+                "patient_sex": s.get("patient_sex", ""),
+                "patient_birth_date": s.get("patient_birth_date", ""),
+                "study_date": s.get("study_date", ""),
+                "study_description": s.get("study_description", ""),
+                "accession_number": s.get("accession_number", ""),
+                "modality": s.get("modality", "US"),
+                "image_count": s.get("image_count", 0),
+                "cine_count": s.get("cine_count", 0),
+            }
+        )
+    return {"ok": True, "studies": filtered}
+
+
+@app.get("/api/odoo/studies/{study_uid}")
+def odoo_get_study(
+    study_uid: str,
+    key_info: dict[str, Any] = Depends(auth.require_odoo_api_key),
+):
+    study = db.get_study_detail(study_uid)
+    if not study:
+        raise HTTPException(status_code=404, detail="Study not found")
+    # Return read-only view (no file paths, no edit capabilities)
+    instances = [
+        {
+            "sop_instance_uid": inst["sop_instance_uid"],
+            "instance_number": inst["instance_number"],
+            "rows": inst["rows"],
+            "columns": inst["columns"],
+            "number_of_frames": inst["number_of_frames"],
+            "window_center": inst["window_center"],
+            "window_width": inst["window_width"],
+        }
+        for inst in study.get("instances", [])
+    ]
+    return {
+        "ok": True,
+        "mode": "read_only_zoom",
+        "study": {
+            "study_instance_uid": study["study_instance_uid"],
+            "patient_name": study.get("patient_name", ""),
+            "patient_id": study.get("patient_id", ""),
+            "patient_sex": study.get("patient_sex", ""),
+            "patient_birth_date": study.get("patient_birth_date", ""),
+            "study_date": study.get("study_date", ""),
+            "study_description": study.get("study_description", ""),
+            "modality": study.get("modality", "US"),
+        },
+        "instances": instances,
+    }
+
+
+@app.get("/api/odoo/instances/{sop_uid}/frame/{frame_index}")
+def odoo_get_frame(
+    sop_uid: str,
+    frame_index: int = 0,
+    key_info: dict[str, Any] = Depends(auth.require_odoo_api_key),
+):
+    inst = db.get_instance(sop_uid)
+    if not inst or not os.path.exists(inst["file_path"]):
+        raise HTTPException(status_code=404, detail="Instance not found")
+    adj = inst.get("adjustments", {})
+    png_bytes = render_frame_png(
+        inst["file_path"],
+        frame_index=frame_index,
+        wc=adj.get("wc"),
+        ww=adj.get("ww"),
+        invert=bool(adj.get("invert", False)),
+        rotate=int(adj.get("rotate", 0)),
+        flip_h=bool(adj.get("flip_h", False)),
+        flip_v=bool(adj.get("flip_v", False)),
+        brightness=float(adj.get("brightness", 1.0)),
+        contrast=float(adj.get("contrast", 1.0)),
+        colormap=str(adj.get("colormap", "none")),
+    )
+    return Response(content=png_bytes, media_type="image/png")
+
+
+@app.get("/api/odoo/viewer")
+def odoo_viewer_redirect(
+    request: Request,
+    key_info: dict[str, Any] = Depends(auth.require_odoo_api_key),
+):
+    qs = request.url.query
+    return RedirectResponse(url=f"/odoo-viewer.html?{qs}")
+
+
 @app.get("/api/status")
-def get_status():
+def get_status(user: dict[str, Any] = Depends(auth.get_current_user)):
     cfg = load_runtime_config()
     local_ips = _get_local_ipv4_addresses()
     ip_conflict_on_this_pc = cfg.ge_machine_ip in local_ips
@@ -154,19 +505,22 @@ def get_status():
 
 
 @app.post("/api/config")
-def update_config(payload: RuntimeConfig):
+def update_config(
+    payload: RuntimeConfig,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="network", right="write")),
+):
     save_runtime_config(payload)
     scp_status = scp_manager.restart()
     return {"ok": True, "config": payload.model_dump(), "scp": scp_status}
 
 
 @app.post("/api/scp/restart")
-def restart_scp():
+def restart_scp(user: dict[str, Any] = Depends(auth.require_permission(screen="network", right="write"))):
     return {"ok": True, "scp": scp_manager.restart()}
 
 
 @app.post("/api/machine/echo")
-async def machine_echo():
+async def machine_echo(user: dict[str, Any] = Depends(auth.require_permission(screen="network", right="read"))):
     cfg = load_runtime_config()
     return await asyncio.to_thread(
         test_machine_echo,
@@ -178,7 +532,10 @@ async def machine_echo():
 
 
 @app.post("/api/machine/query")
-async def machine_query(payload: MachineQueryPayload):
+async def machine_query(
+    payload: MachineQueryPayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="network", right="read")),
+):
     cfg = load_runtime_config()
     return await asyncio.to_thread(
         query_machine_studies,
@@ -193,7 +550,10 @@ async def machine_query(payload: MachineQueryPayload):
 
 
 @app.post("/api/machine/fetch")
-async def machine_fetch(payload: MachineFetchPayload):
+async def machine_fetch(
+    payload: MachineFetchPayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="network", right="create")),
+):
     cfg = load_runtime_config()
     res = await asyncio.to_thread(
         fetch_study_from_machine,
@@ -209,7 +569,7 @@ async def machine_fetch(payload: MachineFetchPayload):
 
 
 @app.get("/api/diagnostics/network")
-def network_diagnostics():
+def network_diagnostics(user: dict[str, Any] = Depends(auth.require_permission(screen="network", right="read"))):
     """Check if GE machine IP conflicts with this PC or responds to ARP/ping."""
     cfg = load_runtime_config()
     local_ips = _get_local_ipv4_addresses()
@@ -242,17 +602,26 @@ def network_diagnostics():
 
 
 @app.get("/api/logs")
-def get_logs(limit: int = 100):
+def get_logs(
+    limit: int = 100,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="logs", right="read")),
+):
     return {"logs": db.list_dicom_logs(limit)}
 
 
 @app.get("/api/studies")
-def list_studies(search: str = ""):
+def list_studies(
+    search: str = "",
+    user: dict[str, Any] = Depends(auth.require_permission(screen="worklist", right="read")),
+):
     return {"studies": db.list_studies(search)}
 
 
 @app.post("/api/studies/upload")
-async def upload_dicom_files(files: list[UploadFile] = File(...)):
+async def upload_dicom_files(
+    files: list[UploadFile] = File(...),
+    user: dict[str, Any] = Depends(auth.require_permission(screen="worklist", right="create")),
+):
     imported = []
     errors = []
     for f in files:
@@ -273,7 +642,10 @@ async def upload_dicom_files(files: list[UploadFile] = File(...)):
 
 
 @app.get("/api/studies/{study_uid}")
-def get_study(study_uid: str):
+def get_study(
+    study_uid: str,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
+):
     study = db.get_study_detail(study_uid)
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
@@ -281,7 +653,11 @@ def get_study(study_uid: str):
 
 
 @app.put("/api/studies/{study_uid}")
-def update_study(study_uid: str, payload: StudyUpdatePayload):
+def update_study(
+    study_uid: str,
+    payload: StudyUpdatePayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="write")),
+):
     ok = db.update_study_metadata(study_uid, payload.model_dump())
     if not ok:
         raise HTTPException(status_code=404, detail="Study not found or no fields updated")
@@ -289,7 +665,10 @@ def update_study(study_uid: str, payload: StudyUpdatePayload):
 
 
 @app.delete("/api/studies/{study_uid}")
-def remove_study(study_uid: str):
+def remove_study(
+    study_uid: str,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="worklist", right="delete")),
+):
     paths = db.delete_study(study_uid)
     for p in paths:
         try:
@@ -302,7 +681,10 @@ def remove_study(study_uid: str):
 
 
 @app.get("/api/studies/{study_uid}/report.pdf")
-def download_study_pdf(study_uid: str):
+def download_study_pdf(
+    study_uid: str,
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
     study = db.get_study_detail(study_uid)
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
@@ -328,6 +710,7 @@ def get_instance_frame(
     brightness: float = 1.0,
     contrast: float = 1.0,
     colormap: str = "none",
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
 ):
     inst = db.get_instance(sop_uid)
     if not inst or not os.path.exists(inst["file_path"]):
@@ -349,7 +732,10 @@ def get_instance_frame(
 
 
 @app.get("/api/instances/{sop_uid}/tags")
-def get_instance_tags(sop_uid: str):
+def get_instance_tags(
+    sop_uid: str,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
+):
     inst = db.get_instance(sop_uid)
     if not inst or not os.path.exists(inst["file_path"]):
         raise HTTPException(status_code=404, detail="Instance not found")
@@ -358,7 +744,11 @@ def get_instance_tags(sop_uid: str):
 
 
 @app.put("/api/instances/{sop_uid}/edits")
-def save_instance_edits(sop_uid: str, payload: InstanceEditsPayload):
+def save_instance_edits(
+    sop_uid: str,
+    payload: InstanceEditsPayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="write")),
+):
     ok = db.save_instance_edits(sop_uid, payload.annotations, payload.adjustments)
     if not ok:
         raise HTTPException(status_code=404, detail="Instance not found")
@@ -366,7 +756,11 @@ def save_instance_edits(sop_uid: str, payload: InstanceEditsPayload):
 
 
 @app.get("/api/instances/{sop_uid}/export.dcm")
-def export_instance_dicom(sop_uid: str, burn: bool = True):
+def export_instance_dicom(
+    sop_uid: str,
+    burn: bool = True,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
+):
     inst = db.get_instance(sop_uid)
     if not inst or not os.path.exists(inst["file_path"]):
         raise HTTPException(status_code=404, detail="Instance not found")
@@ -386,7 +780,11 @@ def export_instance_dicom(sop_uid: str, burn: bool = True):
 
 
 @app.get("/api/instances/{sop_uid}/export.png")
-def export_instance_png(sop_uid: str, frame_index: int = 0):
+def export_instance_png(
+    sop_uid: str,
+    frame_index: int = 0,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
+):
     inst = db.get_instance(sop_uid)
     if not inst or not os.path.exists(inst["file_path"]):
         raise HTTPException(status_code=404, detail="Instance not found")
@@ -418,6 +816,10 @@ def export_instance_png(sop_uid: str, frame_index: int = 0):
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    token = ws.cookies.get(auth.SESSION_COOKIE_NAME)
+    if not token or not db.get_session_user(token):
+        await ws.close(code=1008)
+        return
     await ws_manager.connect(ws)
     try:
         while True:

@@ -84,8 +84,58 @@ def init_db() -> None:
                 status TEXT NOT NULL,
                 message TEXT DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                full_name TEXT DEFAULT '',
+                password_hash TEXT NOT NULL,
+                screens_json TEXT NOT NULL,
+                rights_json TEXT NOT NULL,
+                is_admin INTEGER DEFAULT 0,
+                is_active INTEGER DEFAULT 1,
+                tutorial_skipped INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                ip_address TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS auth_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                username TEXT NOT NULL,
+                action TEXT NOT NULL,
+                ip_address TEXT DEFAULT '',
+                details TEXT DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS odoo_api_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label TEXT NOT NULL,
+                key_prefix TEXT NOT NULL,
+                key_hash TEXT UNIQUE NOT NULL,
+                is_active INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                last_used_at TEXT DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "tutorial_skipped" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN tutorial_skipped INTEGER DEFAULT 0")
 
 
 @contextmanager
@@ -378,3 +428,272 @@ def delete_study(study_uid: str) -> list[str]:
         paths = [r["file_path"] for r in rows]
         conn.execute("DELETE FROM studies WHERE study_instance_uid = ?", (study_uid,))
         return paths
+
+
+# --- User, Session & Auth Audit Log Operations ---
+
+def _deserialize_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if not row:
+        return None
+    d = dict(row)
+    d["screens"] = json.loads(d.pop("screens_json", "[]") or "[]")
+    d["rights"] = json.loads(d.pop("rights_json", "[]") or "[]")
+    d["is_admin"] = bool(d.get("is_admin"))
+    d["is_active"] = bool(d.get("is_active"))
+    d["tutorial_skipped"] = bool(d.get("tutorial_skipped"))
+    return d
+
+
+def get_user_by_username(username: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        return _deserialize_user(row)
+
+
+def get_user_by_id(user_id: int) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return _deserialize_user(row)
+
+
+def list_users() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY is_admin DESC, id ASC").fetchall()
+        users = []
+        for r in rows:
+            u = _deserialize_user(r)
+            if u:
+                u.pop("password_hash", None)
+                users.append(u)
+        return users
+
+
+def create_user(
+    username: str,
+    full_name: str,
+    password_hash: str,
+    screens: list[str],
+    rights: list[str],
+    is_admin: bool = False,
+    is_active: bool = True,
+) -> dict[str, Any]:
+    now = _utc_now()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO users (
+                username, full_name, password_hash, screens_json, rights_json,
+                is_admin, is_active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                username.strip(),
+                full_name.strip(),
+                password_hash,
+                json.dumps(screens),
+                json.dumps(rights),
+                1 if is_admin else 0,
+                1 if is_active else 0,
+                now,
+                now,
+            ),
+        )
+        user_id = cur.lastrowid
+    u = get_user_by_id(int(user_id))
+    assert u is not None
+    u.pop("password_hash", None)
+    return u
+
+
+def update_user(
+    user_id: int,
+    full_name: str | None = None,
+    password_hash: str | None = None,
+    screens: list[str] | None = None,
+    rights: list[str] | None = None,
+    is_active: bool | None = None,
+) -> dict[str, Any] | None:
+    user = get_user_by_id(user_id)
+    if not user:
+        return None
+    updates: dict[str, Any] = {"updated_at": _utc_now(), "id": user_id}
+    if full_name is not None:
+        updates["full_name"] = full_name.strip()
+    if password_hash is not None:
+        updates["password_hash"] = password_hash
+    # Protected default admin always keeps full screens, full rights, and active status
+    if not user["is_admin"]:
+        if screens is not None:
+            updates["screens_json"] = json.dumps(screens)
+        if rights is not None:
+            updates["rights_json"] = json.dumps(rights)
+        if is_active is not None:
+            updates["is_active"] = 1 if is_active else 0
+
+    cols = [k for k in updates if k != "id"]
+    set_clause = ", ".join(f"{k} = :{k}" for k in cols)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE users SET {set_clause} WHERE id = :id", updates)
+    updated = get_user_by_id(user_id)
+    if updated:
+        updated.pop("password_hash", None)
+    return updated
+
+
+def delete_user(user_id: int) -> tuple[bool, str]:
+    user = get_user_by_id(user_id)
+    if not user:
+        return False, "User not found"
+    if user["is_admin"] or user["username"].lower() == "admin":
+        return False, "Default admin user cannot be deleted"
+    with get_conn() as conn:
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    return True, "User deleted"
+
+
+def create_session(token: str, user_id: int, ip_address: str, expires_at: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (token, user_id, ip_address, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (token, user_id, ip_address, _utc_now(), expires_at),
+        )
+
+
+def get_session_user(token: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT u.*, s.expires_at
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token = ?
+            """,
+            (token,),
+        ).fetchone()
+        if not row:
+            return None
+        expires_at = row["expires_at"]
+        if expires_at < _utc_now():
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            return None
+        u = _deserialize_user(row)
+        if u and u["is_active"]:
+            u.pop("password_hash", None)
+            u.pop("expires_at", None)
+            return u
+        return None
+
+
+def delete_session(token: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+def add_auth_log(username: str, action: str, ip_address: str = "", details: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO auth_logs (timestamp, username, action, ip_address, details)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (_utc_now(), username, action, ip_address, details),
+        )
+
+
+def list_auth_logs(limit: int = 200) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM auth_logs ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# --- Odoo API Connector Gateway Keys ---
+
+def create_odoo_api_key(label: str, key_prefix: str, key_hash: str) -> dict[str, Any]:
+    now = _utc_now()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO odoo_api_keys (label, key_prefix, key_hash, is_active, created_at, last_used_at)
+            VALUES (?, ?, ?, 1, ?, '')
+            """,
+            (label.strip(), key_prefix, key_hash, now),
+        )
+        row = conn.execute(
+            "SELECT id, label, key_prefix, is_active, created_at, last_used_at FROM odoo_api_keys WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+        return dict(row)
+
+
+def list_odoo_api_keys() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, label, key_prefix, is_active, created_at, last_used_at FROM odoo_api_keys ORDER BY id DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def verify_odoo_api_key(key_hash: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, label, key_prefix, is_active FROM odoo_api_keys WHERE key_hash = ? AND is_active = 1",
+            (key_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            "UPDATE odoo_api_keys SET last_used_at = ? WHERE id = ?",
+            (_utc_now(), row["id"]),
+        )
+        return dict(row)
+
+
+def delete_odoo_api_key(key_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM odoo_api_keys WHERE id = ?", (key_id,))
+        return cur.rowcount > 0
+
+
+def set_user_tutorial_skipped(user_id: int, skipped: bool) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE users SET tutorial_skipped = ?, updated_at = ? WHERE id = ?",
+            (1 if skipped else 0, _utc_now(), user_id),
+        )
+
+
+def get_branding() -> dict[str, str]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT key, value FROM app_settings WHERE key IN ('company_name', 'company_logo')"
+        ).fetchall()
+        data = {r["key"]: r["value"] for r in rows}
+    return {
+        "company_name": data.get("company_name") or "Medical Imaging Center",
+        "company_logo": data.get("company_logo") or "",
+    }
+
+
+def save_branding(company_name: str, company_logo: str | None = None) -> dict[str, str]:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES ('company_name', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (company_name.strip() or "Medical Imaging Center",),
+        )
+        if company_logo is not None:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value) VALUES ('company_logo', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (company_logo,),
+            )
+    return get_branding()
