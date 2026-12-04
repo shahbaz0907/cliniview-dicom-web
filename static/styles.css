@@ -26,17 +26,19 @@ body {
 }
 
 .topbar {
-  height: 62px;
+  min-height: 62px;
+  height: auto;
   background: #0a0e12;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 18px;
+  gap: 12px;
+  padding: 8px 18px;
   flex-shrink: 0;
 }
 
-.brand { display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .ge-badge {
   width: 36px; height: 36px; border-radius: 50%;
   background: linear-gradient(135deg, #0088cc, #00c4ff);
@@ -420,11 +422,10 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; color: #58d5
   background: rgba(243, 156, 18, 0.16); border-color: #d98200; color: #ffd080;
 }
 
-/* Mobile & Tablet Responsive Layout */
-@media (max-width: 900px) {
-  body, .app-shell { height: auto; min-height: 100vh; overflow: auto; }
+/* Tablet & Small Desktop Topbar Wrap */
+@media (max-width: 1220px) {
   .topbar {
-    height: auto; flex-wrap: wrap; gap: 10px; padding: 10px 12px;
+    flex-wrap: wrap; gap: 10px; padding: 10px 14px;
   }
   .step-nav {
     order: 3; width: 100%; overflow-x: auto; padding-bottom: 4px;
@@ -433,6 +434,14 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; color: #58d5
   .step-line { display: none; }
   .nav-step { white-space: nowrap; flex-shrink: 0; padding: 7px 12px; }
   .topbar-right { flex-wrap: wrap; gap: 6px; }
+}
+
+/* Mobile & Tablet Responsive Layout */
+@media (max-width: 960px) {
+  body, .app-shell { height: auto; min-height: 100vh; overflow-y: auto; overflow-x: hidden; }
+  .brand { max-width: 100%; }
+  .brand-company, .brand-title { white-space: normal; word-break: break-word; }
+  .card, .info-box, .connector-banner { overflow-wrap: anywhere; max-width: 100%; }
   .main-content { overflow: visible; }
   .tab-panel { height: auto; overflow: visible; padding: 12px; }
   #tab-viewer.active { overflow: visible; padding: 0; }
