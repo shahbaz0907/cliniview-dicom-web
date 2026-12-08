@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pydicom
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
-from pydicom.pixel_data_handlers.util import convert_color_space
+from pydicom.pixel_data_handlers.util import apply_modality_lut, convert_color_space
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
@@ -52,7 +52,49 @@ def _get_frame_array(ds: pydicom.Dataset, frame_index: int = 0) -> np.ndarray:
             arr = convert_color_space(arr, photo, "RGB")
         except Exception:
             pass
+    elif arr.ndim == 2:
+        try:
+            arr = apply_modality_lut(arr, ds)
+        except Exception:
+            pass
     return arr
+
+
+def compute_auto_window(file_path: str | Path, frame_index: int = 0) -> dict[str, float]:
+    """Compute true pixel range and recommended Window Center/Width for any modality (US, CR, DX, etc.)."""
+    ds = load_dicom(file_path)
+    arr = _get_frame_array(ds, frame_index).astype(np.float32)
+    mn = float(arr.min())
+    mx = float(arr.max())
+    if mx <= mn:
+        mx = mn + 255.0
+
+    wc_tag = getattr(ds, "WindowCenter", None)
+    ww_tag = getattr(ds, "WindowWidth", None)
+    try:
+        if isinstance(wc_tag, (list, pydicom.multival.MultiValue)):
+            wc_tag = wc_tag[0]
+        if isinstance(ww_tag, (list, pydicom.multival.MultiValue)):
+            ww_tag = ww_tag[0]
+        if wc_tag is not None and ww_tag is not None and float(ww_tag) > 0:
+            return {"wc": float(wc_tag), "ww": float(ww_tag), "min": mn, "max": mx}
+    except Exception:
+        pass
+
+    # For CR/DX high-bit-depth grayscale, 1st-99th percentile gives crisp contrast without blown-out whites
+    modality = str(getattr(ds, "Modality", "")).upper()
+    if arr.ndim == 2 and (mx - mn > 300 or modality in ("CR", "DX", "RG", "RF")):
+        p_low = float(np.percentile(arr, 1))
+        p_high = float(np.percentile(arr, 99))
+        if p_high > p_low:
+            return {
+                "wc": (p_low + p_high) / 2.0,
+                "ww": p_high - p_low,
+                "min": mn,
+                "max": mx,
+            }
+
+    return {"wc": (mn + mx) / 2.0, "ww": max(1.0, mx - mn), "min": mn, "max": mx}
 
 
 def _apply_window_level(arr: np.ndarray, wc: float | None, ww: float | None) -> np.ndarray:
@@ -111,9 +153,12 @@ def render_frame_image(
 ) -> Image.Image:
     ds = load_dicom(file_path)
     arr = _get_frame_array(ds, frame_index)
+    photo = str(getattr(ds, "PhotometricInterpretation", "")).upper()
 
     if arr.ndim == 2:
         u8 = _apply_window_level(arr, wc, ww)
+        if photo == "MONOCHROME1":
+            u8 = 255 - u8
         img = Image.fromarray(u8, mode="L").convert("RGB")
     else:
         if arr.dtype != np.uint8:

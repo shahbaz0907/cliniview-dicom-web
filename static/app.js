@@ -432,6 +432,31 @@ async function openStudy(studyUid, switchToViewer = true) {
   if (instances.length) selectInstance(instances[0]);
 }
 
+function syncAdjustmentSliders(pMin = null, pMax = null) {
+  const wcEl = $("#range-wc");
+  const wwEl = $("#range-ww");
+  if (pMin !== null && pMax !== null && pMax > pMin) {
+    const span = Math.max(256, Math.ceil(pMax - pMin));
+    wcEl.min = Math.floor(pMin);
+    wcEl.max = Math.ceil(pMax);
+    wwEl.min = 1;
+    wwEl.max = Math.ceil(span * 1.5);
+  }
+  const wcVal = Math.round(state.adj.wc ?? 128);
+  const wwVal = Math.round(state.adj.ww ?? 256);
+  if (wcVal > Number(wcEl.max)) wcEl.max = wcVal * 2;
+  if (wcVal < Number(wcEl.min)) wcEl.min = wcVal;
+  if (wwVal > Number(wwEl.max)) wwEl.max = wwVal * 2;
+  wcEl.value = wcVal;
+  wwEl.value = wwVal;
+  $("#val-wc").textContent = wcVal;
+  $("#val-ww").textContent = wwVal;
+  $("#range-brightness").value = state.adj.brightness;
+  $("#range-contrast").value = state.adj.contrast;
+  $("#val-brightness").textContent = Number(state.adj.brightness).toFixed(2);
+  $("#val-contrast").textContent = Number(state.adj.contrast).toFixed(2);
+}
+
 async function selectInstance(inst) {
   stopCine();
   state.unreadInstances.delete(inst.sop_instance_uid);
@@ -444,9 +469,10 @@ async function selectInstance(inst) {
   state.anglePts = [];
 
   const adj = inst.adjustments || {};
+  const hasSavedWl = adj.wc !== undefined && adj.wc !== null && adj.ww !== undefined && adj.ww !== null;
   state.adj = {
-    wc: adj.wc ?? inst.window_center ?? null,
-    ww: adj.ww ?? inst.window_width ?? null,
+    wc: hasSavedWl ? adj.wc : inst.window_center ?? null,
+    ww: hasSavedWl ? adj.ww : inst.window_width ?? null,
     invert: Boolean(adj.invert),
     rotate: Number(adj.rotate || 0),
     flip_h: Boolean(adj.flip_h),
@@ -456,9 +482,22 @@ async function selectInstance(inst) {
     colormap: adj.colormap || "none",
   };
 
-  $("#range-brightness").value = state.adj.brightness;
-  $("#range-contrast").value = state.adj.contrast;
+  let pMin = 0;
+  let pMax = 255;
+  try {
+    const aw = await api(`/api/instances/${encodeURIComponent(inst.sop_instance_uid)}/auto-window`);
+    state.autoWin = aw;
+    pMin = aw.min;
+    pMax = aw.max;
+    // If no custom W/L saved (or old DB stored default 128/256 for a high-bit CR image), use auto-window
+    if (!hasSavedWl && (pMax - pMin > 300 || state.adj.wc === null || state.adj.ww === null)) {
+      state.adj.wc = aw.wc;
+      state.adj.ww = aw.ww;
+    }
+  } catch {}
+
   $("#select-colormap").value = state.adj.colormap;
+  syncAdjustmentSliders(pMin, pMax);
 
   $$(".thumb-item").forEach((el) => {
     const isSel = el.dataset.uid === inst.sop_instance_uid;
@@ -729,8 +768,10 @@ canvas.addEventListener("mousemove", (e) => {
     state.panY = state.dragStart.panY + (cy - state.dragStart.y);
     drawCanvas();
   } else if (state.tool === "wl") {
-    state.adj.ww = Math.max(10, state.wlStart.ww + (cx - state.dragStart.x) * 1.5);
-    state.adj.wc = state.wlStart.wc + (cy - state.dragStart.y) * 1.0;
+    const step = Math.max(1, state.wlStart.ww * 0.005);
+    state.adj.ww = Math.max(1, state.wlStart.ww + (cx - state.dragStart.x) * step);
+    state.adj.wc = state.wlStart.wc + (cy - state.dragStart.y) * step;
+    syncAdjustmentSliders();
     loadCurrentFrame();
   } else if (state.tool === "line") {
     state.draftAnn = {
@@ -821,21 +862,47 @@ $("#select-colormap").addEventListener("change", (e) => {
   state.adj.colormap = e.target.value;
   loadCurrentFrame();
 });
+$("#range-wc").addEventListener("input", (e) => {
+  state.adj.wc = Number(e.target.value);
+  $("#val-wc").textContent = Math.round(state.adj.wc);
+  loadCurrentFrame();
+});
+$("#range-ww").addEventListener("input", (e) => {
+  state.adj.ww = Math.max(1, Number(e.target.value));
+  $("#val-ww").textContent = Math.round(state.adj.ww);
+  loadCurrentFrame();
+});
+$("#btn-auto-wl").addEventListener("click", async () => {
+  if (!state.currentInstance) return;
+  try {
+    const aw = await api(`/api/instances/${encodeURIComponent(state.currentInstance.sop_instance_uid)}/auto-window?frame_index=${state.frameIndex}`);
+    state.autoWin = aw;
+    state.adj.wc = aw.wc;
+    state.adj.ww = aw.ww;
+    syncAdjustmentSliders(aw.min, aw.max);
+    loadCurrentFrame();
+  } catch (err) {
+    toast(err.message);
+  }
+});
 $("#range-brightness").addEventListener("input", (e) => {
   state.adj.brightness = Number(e.target.value);
+  $("#val-brightness").textContent = state.adj.brightness.toFixed(2);
   loadCurrentFrame();
 });
 $("#range-contrast").addEventListener("input", (e) => {
   state.adj.contrast = Number(e.target.value);
+  $("#val-contrast").textContent = state.adj.contrast.toFixed(2);
   loadCurrentFrame();
 });
 $("#btn-reset-view").addEventListener("click", () => {
   state.zoom = 1;
   state.panX = 0;
   state.panY = 0;
+  const aw = state.autoWin;
   state.adj = {
-    wc: state.currentInstance?.window_center ?? null,
-    ww: state.currentInstance?.window_width ?? null,
+    wc: aw ? aw.wc : state.currentInstance?.window_center ?? null,
+    ww: aw ? aw.ww : state.currentInstance?.window_width ?? null,
     invert: false,
     rotate: 0,
     flip_h: false,
@@ -844,9 +911,8 @@ $("#btn-reset-view").addEventListener("click", () => {
     contrast: 1.0,
     colormap: "none",
   };
-  $("#range-brightness").value = 1.0;
-  $("#range-contrast").value = 1.0;
   $("#select-colormap").value = "none";
+  syncAdjustmentSliders(aw?.min ?? null, aw?.max ?? null);
   loadCurrentFrame();
 });
 

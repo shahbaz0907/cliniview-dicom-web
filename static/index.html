@@ -200,8 +200,11 @@
           </div>
 
           <div class="adjust-bar">
-            <label>Brightness <input type="range" id="range-brightness" min="0.4" max="2.0" step="0.05" value="1.0" /></label>
-            <label>Contrast <input type="range" id="range-contrast" min="0.4" max="2.5" step="0.05" value="1.0" /></label>
+            <label>Level (WC) <input type="range" id="range-wc" min="0" max="4096" step="1" value="128" /> <span id="val-wc" class="slider-val">128</span></label>
+            <label>Window (WW) <input type="range" id="range-ww" min="1" max="4096" step="1" value="256" /> <span id="val-ww" class="slider-val">256</span></label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-auto-wl" title="Auto-fit Window/Level">Auto W/L</button>
+            <label>Brightness <input type="range" id="range-brightness" min="0.3" max="2.2" step="0.05" value="1.0" /> <span id="val-brightness" class="slider-val">1.0</span></label>
+            <label>Contrast <input type="range" id="range-contrast" min="0.3" max="2.5" step="0.05" value="1.0" /> <span id="val-contrast" class="slider-val">1.0</span></label>
             <div id="cine-controls" class="cine-controls hidden">
               <button class="btn btn-sm btn-secondary" id="btn-cine-play">▶ Play Cine</button>
               <input type="range" id="cine-scrubber" min="0" max="0" value="0" />

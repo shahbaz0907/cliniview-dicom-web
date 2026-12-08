@@ -67,9 +67,20 @@ def _extract_window(ds: Dataset) -> tuple[float, float]:
             wc = wc[0]
         if isinstance(ww, (list, pydicom.multival.MultiValue)):
             ww = ww[0]
-        return float(wc) if wc is not None else 128.0, float(ww) if ww is not None else 256.0
+        if wc is not None and ww is not None and float(ww) > 0:
+            return float(wc), float(ww)
     except Exception:
-        return 128.0, 256.0
+        pass
+    try:
+        arr = ds.pixel_array.astype(float)
+        mn, mx = float(arr.min()), float(arr.max())
+        if mx > mn:
+            return (mn + mx) / 2.0, mx - mn
+    except Exception:
+        pass
+    bits = int(getattr(ds, "BitsStored", 8) or 8)
+    max_val = float((1 << bits) - 1) if bits > 8 else 255.0
+    return max_val / 2.0, max_val + 1.0
 
 
 def ingest_dicom_dataset(

@@ -28,6 +28,7 @@ from app.dicom_engine import (
     test_machine_echo,
 )
 from app.image_processor import (
+    compute_auto_window,
     draw_annotations_on_image,
     export_modified_dicom_bytes,
     export_study_pdf_bytes,
@@ -209,7 +210,7 @@ def login(payload: LoginPayload, request: Request):
     token = auth.create_user_session(user["id"], ip)
     db.add_auth_log(username, "LOGIN_SUCCESS", ip, "User logged in")
     safe_user = {k: v for k, v in user.items() if k != "password_hash"}
-    resp = JSONResponse({"ok": True, "user": safe_user})
+    resp = JSONResponse({"ok": True, "token": token, "user": safe_user})
     resp.set_cookie(
         key=auth.SESSION_COOKIE_NAME,
         value=token,
@@ -729,6 +730,18 @@ def get_instance_frame(
         colormap=colormap,
     )
     return Response(content=png_bytes, media_type="image/png")
+
+
+@app.get("/api/instances/{sop_uid}/auto-window")
+def get_instance_auto_window(
+    sop_uid: str,
+    frame_index: int = 0,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
+):
+    inst = db.get_instance(sop_uid)
+    if not inst or not os.path.exists(inst["file_path"]):
+        raise HTTPException(status_code=404, detail="Instance not found")
+    return compute_auto_window(inst["file_path"], frame_index=frame_index)
 
 
 @app.get("/api/instances/{sop_uid}/tags")

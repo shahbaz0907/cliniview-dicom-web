@@ -157,9 +157,12 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 
 .adjust-bar {
   background: #10161d; border-bottom: 1px solid var(--border);
-  padding: 5px 12px; display: flex; align-items: center; gap: 18px; font-size: 12px; color: var(--muted);
+  padding: 6px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+  font-size: 13px; color: var(--muted);
 }
 .adjust-bar label { display: flex; align-items: center; gap: 6px; }
+.adjust-bar input[type="range"] { width: 105px; accent-color: var(--accent); cursor: pointer; }
+.slider-val { color: var(--text); font-family: Consolas, monospace; font-size: 12px; min-width: 36px; }
 .cine-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--text); }
 .hidden { display: none !important; }
 
