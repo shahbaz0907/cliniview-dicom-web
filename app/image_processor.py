@@ -329,7 +329,7 @@ def export_study_pdf_bytes(
     c.rect(0, height - 72, width, 72, fill=1, stroke=0)
     c.setFillColorRGB(0.0, 0.75, 0.95)
     c.setFont("Helvetica-Bold", 16)
-    c.drawString(36, height - 36, "GE LOGIQ Totus - Diagnostic Ultrasound Report")
+    c.drawString(36, height - 36, "CliniView DICOM Web - Diagnostic Imaging Report")
     c.setFillColorRGB(0.85, 0.9, 0.95)
     c.setFont("Helvetica", 9)
     c.drawString(36, height - 54, f"Institution: {study.get('institution_name') or 'SIHDC Clinic'}   |   Modality: {study.get('modality', 'US')}")

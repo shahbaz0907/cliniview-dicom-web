@@ -92,7 +92,7 @@ async def lifespan(app: FastAPI):
     scp_manager.stop()
 
 
-app = FastAPI(title="GE LOGIQ Totus Web DICOM Workstation", lifespan=lifespan)
+app = FastAPI(title="CliniView DICOM Web", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -378,7 +378,7 @@ async def admin_update_branding(
 def odoo_ping(key_info: dict[str, Any] = Depends(auth.require_odoo_api_key)):
     return {
         "ok": True,
-        "gateway": "GE LOGIQ Totus Odoo Connector",
+        "gateway": "CliniView DICOM Web Odoo Connector",
         "mode": "read_only_zoom",
         "key_label": key_info["label"],
     }

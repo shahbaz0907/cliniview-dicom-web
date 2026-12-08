@@ -222,7 +222,7 @@ async function loadStatus() {
       banner.classList.remove("hidden", "ok", "warn");
       if (data.scp.running) {
         banner.classList.add("ok");
-        banner.innerHTML = `✅ <strong>DICOM Connector Ready:</strong> Listening on <code>${ips}</code> (AE Title: <code>${cfg.dicom_scp_ae_title}</code>, Port: <code>${cfg.dicom_scp_port}</code>). Configure your GE LOGIQ Totus <strong>Dicom</strong> screen to send to this IP &amp; Port.`;
+        banner.innerHTML = `✅ <strong>DICOM Connector Ready:</strong> Listening on <code>${ips}</code> (AE Title: <code>${cfg.dicom_scp_ae_title}</code>, Port: <code>${cfg.dicom_scp_port}</code>). Configure your scanner's <strong>Dicom</strong> screen to send to this IP &amp; Port.`;
       } else {
         banner.classList.add("warn");
         banner.innerHTML = `⚠️ <strong>DICOM Connector Stopped:</strong> ${data.scp.last_error || "Port unavailable. Change Local DICOM Port and click Save & Restart DICOM SCP."}`;
@@ -274,10 +274,10 @@ $("#btn-run-diag").addEventListener("click", async () => {
   banner.classList.remove("hidden", "ok", "warn");
   if (res.ping_reachable) {
     banner.classList.add("ok");
-    banner.innerHTML = `✅ <strong>Connector Reachable:</strong> GE LOGIQ Totus (<code>${res.ge_machine_ip}</code>) is reachable on the network from this PC (<code>${res.recommended_pc_ip}</code>). Click <strong>Test Connection (C-ECHO)</strong> to verify DICOM.`;
+    banner.innerHTML = `✅ <strong>Connector Reachable:</strong> Scanner (<code>${res.ge_machine_ip}</code>) is reachable on the network from this PC (<code>${res.recommended_pc_ip}</code>). Click <strong>Test Connection (C-ECHO)</strong> to verify DICOM.`;
   } else {
     banner.classList.add("warn");
-    banner.innerHTML = `⚠️ <strong>Machine Not Reachable:</strong> Could not reach GE LOGIQ Totus at <code>${res.ge_machine_ip}</code> from this PC (<code>${res.recommended_pc_ip}</code>). Verify both devices are powered on and connected to the same LAN.`;
+    banner.innerHTML = `⚠️ <strong>Machine Not Reachable:</strong> Could not reach scanner at <code>${res.ge_machine_ip}</code> from this PC (<code>${res.recommended_pc_ip}</code>). Verify both devices are powered on and connected to the same LAN.`;
   }
 });
 
@@ -1287,7 +1287,7 @@ function buildTourSteps() {
     {
       sel: "#tour-brand",
       title: "Clinic Branding & Workstation",
-      desc: "Displays your clinic logo and name alongside the LOGIQ Totus Web Client.",
+      desc: "Displays your clinic logo and name alongside CliniView DICOM Web.",
     },
     {
       sel: '[data-tab="studies"]',

@@ -69,6 +69,9 @@ def extract_token_from_request(request: Request) -> str | None:
     auth_header = request.headers.get("Authorization", "")
     if auth_header.lower().startswith("bearer "):
         return auth_header[7:].strip()
+    query_tok = request.query_params.get("token", "").strip()
+    if query_tok:
+        return query_tok
     return None
 
 

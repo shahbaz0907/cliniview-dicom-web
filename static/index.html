@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GE LOGIQ Totus — Web DICOM Workstation</title>
+  <title>CliniView DICOM Web — Clinical PACS &amp; Viewer</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -14,16 +14,16 @@
         <div class="login-hero-top">
           <div class="company-logo-wrap" id="login-hero-logo-wrap">
             <img id="login-hero-logo" class="company-logo-img hidden" alt="Company Logo" />
-            <div id="login-hero-logo-fallback" class="ge-badge lg">GE</div>
+            <div id="login-hero-logo-fallback" class="ge-badge lg">CV</div>
           </div>
           <div>
             <div class="hero-company" id="login-hero-company">Medical Imaging Center</div>
-            <div class="hero-product">LOGIQ Totus Web Client</div>
+            <div class="hero-product">CliniView DICOM Web</div>
           </div>
         </div>
-        <h2 class="hero-headline">Clinical Ultrasound Imaging, Diagnostics &amp; Reporting</h2>
+        <h2 class="hero-headline">Universal Clinical Imaging, Diagnostics &amp; Reporting</h2>
         <p class="hero-desc">
-          Receive live DICOM studies and cine loops directly from your GE LOGIQ Totus scanner,
+          Receive live DICOM studies and cine loops from any Ultrasound, CR, DX, CT, or MR scanner,
           perform calibrated measurements, and generate diagnostic PDF reports locally.
         </p>
         <div class="hero-features">
@@ -39,7 +39,7 @@
           <img id="login-card-logo" class="company-logo-img sm hidden" alt="Logo" />
           <div>
             <div class="brand-title" id="login-card-company">Medical Imaging Center</div>
-            <div class="brand-sub">Sign in to LOGIQ Totus Web Client</div>
+            <div class="brand-sub">Sign in to CliniView DICOM Web</div>
           </div>
         </div>
         <form id="login-form" class="meta-form">
@@ -64,10 +64,10 @@
   <header class="topbar">
     <div class="brand" id="tour-brand">
       <img id="header-company-logo" class="company-logo-img header hidden" alt="Company Logo" />
-      <div id="header-logo-fallback" class="ge-badge">GE</div>
+      <div id="header-logo-fallback" class="ge-badge">CV</div>
       <div>
         <div class="brand-company" id="header-company-name">Medical Imaging Center</div>
-        <div class="brand-title">LOGIQ Totus Web Client</div>
+        <div class="brand-title">CliniView DICOM Web</div>
       </div>
     </div>
 
@@ -119,8 +119,8 @@
     <section id="tab-studies" class="tab-panel active">
       <div class="panel-header">
         <div>
-          <h1>Received Ultrasound Studies</h1>
-          <p class="muted">Studies pushed from GE LOGIQ Totus or fetched via DICOM Query/Retrieve appear here automatically.</p>
+          <h1>Received DICOM Studies</h1>
+          <p class="muted">Studies pushed from your imaging machines or fetched via DICOM Query/Retrieve appear here automatically.</p>
         </div>
         <div class="search-row">
           <input type="text" id="study-search" placeholder="Search Patient Name, ID, Description..." />
@@ -261,8 +261,8 @@
     <section id="tab-network" class="tab-panel">
       <div class="panel-header">
         <div>
-          <h1>GE LOGIQ Totus — Network &amp; DICOM Setup</h1>
-          <p class="muted">Configure local Windows DICOM Receiver and connect to your GE LOGIQ Totus without errors.</p>
+          <h1>Modality / Scanner — Network &amp; DICOM Setup</h1>
+          <p class="muted">Configure local Windows DICOM Receiver and connect any DICOM machine (Ultrasound, CR, DX, CT, MR) without errors.</p>
         </div>
         <button class="btn btn-primary" id="btn-run-diag">Run Network Diagnostics</button>
       </div>
@@ -273,7 +273,7 @@
         <!-- Local PC Receiver -->
         <div class="card">
           <h2>1. Local Windows DICOM Receiver (This PC)</h2>
-          <p class="muted">Enter these exact values into your GE LOGIQ Totus <strong>Dicom &rarr; Storage / Verify</strong> screen.</p>
+          <p class="muted">Enter these exact values into your scanner's <strong>Dicom &rarr; Storage / Verify</strong> screen.</p>
           <div class="info-box" id="pc-network-summary">Detecting Windows IP...</div>
 
           <form id="config-form" class="meta-form">
@@ -287,7 +287,7 @@
             </div>
 
             <hr class="divider" />
-            <h2>2. GE LOGIQ Totus Machine</h2>
+            <h2>2. Remote Modality / Scanner</h2>
             <div class="form-row-2">
               <label>Computer Name
                 <input type="text" name="ge_machine_name" />
@@ -315,24 +315,24 @@
 
         <!-- Fetch Studies from Machine + Troubleshooting Guide -->
         <div class="card">
-          <h2>3. Fetch Studies Directly from GE LOGIQ Totus</h2>
-          <p class="muted">Query the ultrasound machine over DICOM (C-FIND) and pull studies (C-MOVE / C-GET).</p>
+          <h2>3. Fetch Studies Directly from Scanner</h2>
+          <p class="muted">Query the imaging machine over DICOM (C-FIND) and pull studies (C-MOVE / C-GET).</p>
           <div class="search-row">
             <input type="text" id="q-patient-name" placeholder="Patient Name (optional)" />
             <input type="text" id="q-patient-id" placeholder="Patient ID (optional)" />
             <button class="btn btn-primary" id="btn-query-machine">Query Machine</button>
           </div>
           <div id="machine-studies-list" class="machine-studies-list">
-            <div class="muted">Click "Query Machine" to list studies on GE LOGIQ Totus.</div>
+            <div class="muted">Click "Query Machine" to list studies on the scanner.</div>
           </div>
 
           <hr class="divider" />
-          <h3>Quick Connection Guide (GE LOGIQ Totus &harr; Windows PC)</h3>
+          <h3>Quick Connection Guide (Scanner &harr; Windows PC)</h3>
           <ol class="guide-list">
-            <li>Connect both the <strong>GE LOGIQ Totus</strong> machine and this <strong>Windows PC</strong> to the same local network (LAN) on the same subnet.</li>
-            <li>On the GE LOGIQ Totus, open the <strong>Dicom</strong> tab and add a Storage / Verify destination with <strong>This PC's LAN IP</strong>, AE Title <code>LOGIQ_WEB_SCP</code>, and Port <code>104</code>.</li>
-            <li>Enter the GE machine's IP Address, AE Title (<code>LOGIQ-000000</code>), and Port (<code>104</code>) on the left, then click <strong>Save &amp; Restart DICOM SCP</strong>.</li>
-            <li>Click <strong>Test Connection (C-ECHO)</strong> (and <strong>Verify</strong> on the GE machine) to confirm both systems are connected.</li>
+            <li>Connect both the <strong>Ultrasound / CR / Imaging machine</strong> and this <strong>Windows PC</strong> to the same local network (LAN) on the same subnet.</li>
+            <li>On the scanner's <strong>Dicom</strong> setup screen, add a Storage / Verify destination with <strong>This PC's LAN IP</strong>, your Local AE Title, and Port <code>104</code>.</li>
+            <li>Enter the scanner's IP Address, AE Title, and Port on the left, then click <strong>Save &amp; Restart DICOM SCP</strong>.</li>
+            <li>Click <strong>Test Connection (C-ECHO)</strong> (and <strong>Verify</strong> on the scanner) to confirm both systems are connected.</li>
           </ol>
         </div>
       </div>
@@ -503,7 +503,7 @@
   <div id="tutorial-welcome-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-badge">WELCOME</div>
-      <h2>Welcome to LOGIQ Totus Web Client</h2>
+      <h2>Welcome to CliniView DICOM Web</h2>
       <p class="muted" style="line-height:1.55;">
         Would you like a quick guided walkthrough pointing out the main screens and tools available for your account?
       </p>

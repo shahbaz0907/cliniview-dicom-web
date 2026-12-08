@@ -9,12 +9,12 @@ if not exist ".venv\Scripts\python.exe" (
 :: If server is already running on port 8080, just open the browser and exit
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8080/api/health' -UseBasicParsing -TimeoutSec 1; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
 if %errorlevel% == 0 (
-    echo GE LOGIQ Totus Web DICOM Workstation is already running. Opening browser...
+    echo CliniView DICOM Web is already running. Opening browser...
     start "" "http://localhost:8080"
     exit /b 0
 )
 
-echo Starting GE LOGIQ Totus Web DICOM Workstation...
+echo Starting CliniView DICOM Web...
 echo Web UI: http://localhost:8080
 echo Press Ctrl+C in this window to stop the server.
 echo.

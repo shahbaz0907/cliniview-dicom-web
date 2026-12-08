@@ -13,7 +13,7 @@ if not %errorlevel% == 0 (
 )
 
 echo ============================================================
-echo   GE LOGIQ Totus Web DICOM Workstation - Windows Installer
+echo   CliniView DICOM Web - Windows Installer
 echo ============================================================
 echo.
 
@@ -84,7 +84,7 @@ set "PYTHON_SCRIPTS=%PYTHON_DIR%\Scripts"
 echo       Using Python: %PYTHON_EXE%
 
 :: Update System PATH and current session PATH if Python/Scripts are missing
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$pDir = '%PYTHON_DIR%'; $sDir = '%PYTHON_SCRIPTS%'; $appDir = '%~dp0'.TrimEnd('\'); $cur = [Environment]::GetEnvironmentVariable('Path', 'Machine'); $parts = $cur -split ';' | Where-Object { $_ -ne '' }; $changed = $false; foreach ($d in @($pDir, $sDir)) { if ($parts -notcontains $d) { $parts += $d; $changed = $true } }; if ($changed) { [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'Machine'); Write-Host '       Updated System PATH with Python directories.' }; [Environment]::SetEnvironmentVariable('GE_LOGIQ_DICOM_HOME', $appDir, 'Machine')"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$pDir = '%PYTHON_DIR%'; $sDir = '%PYTHON_SCRIPTS%'; $appDir = '%~dp0'.TrimEnd('\'); $cur = [Environment]::GetEnvironmentVariable('Path', 'Machine'); $parts = $cur -split ';' | Where-Object { $_ -ne '' }; $changed = $false; foreach ($d in @($pDir, $sDir)) { if ($parts -notcontains $d) { $parts += $d; $changed = $true } }; if ($changed) { [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'Machine'); Write-Host '       Updated System PATH with Python directories.' }; [Environment]::SetEnvironmentVariable('CLINIVIEW_DICOM_HOME', $appDir, 'Machine')"
 set "PATH=%PYTHON_DIR%;%PYTHON_SCRIPTS%;%PATH%"
 
 :: ============================================================
@@ -133,19 +133,19 @@ if not exist ".env" (
 :: 4. Configure Windows Firewall & Desktop Shortcut
 :: ============================================================
 echo [4/4] Configuring Windows Firewall and Desktop Shortcut...
-netsh advfirewall firewall delete rule name="GE LOGIQ DICOM SCP 104" >nul 2>&1
-netsh advfirewall firewall add rule name="GE LOGIQ DICOM SCP 104" dir=in action=allow protocol=TCP localport=104 >nul
-netsh advfirewall firewall delete rule name="GE LOGIQ Web UI 8080" >nul 2>&1
-netsh advfirewall firewall add rule name="GE LOGIQ Web UI 8080" dir=in action=allow protocol=TCP localport=8080 >nul
+netsh advfirewall firewall delete rule name="CliniView DICOM SCP 104" >nul 2>&1
+netsh advfirewall firewall add rule name="CliniView DICOM SCP 104" dir=in action=allow protocol=TCP localport=104 >nul
+netsh advfirewall firewall delete rule name="CliniView Web UI 8080" >nul 2>&1
+netsh advfirewall firewall add rule name="CliniView Web UI 8080" dir=in action=allow protocol=TCP localport=8080 >nul
 echo       Firewall rules added for TCP ports 104 and 8080.
 
-powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\GE LOGIQ Totus Web DICOM.lnk'); $s.TargetPath = '%~dp0start_server.bat'; $s.WorkingDirectory = '%~dp0'; $s.Save()" >nul 2>&1
-echo       Desktop shortcut created: GE LOGIQ Totus Web DICOM.lnk
+powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\CliniView DICOM Web.lnk'); $s.TargetPath = '%~dp0start_server.bat'; $s.WorkingDirectory = '%~dp0'; $s.Save()" >nul 2>&1
+echo       Desktop shortcut created: CliniView DICOM Web.lnk
 
 echo.
 echo ============================================================
 echo   Installation Complete!
-echo   Double-click "GE LOGIQ Totus Web DICOM" on your Desktop
+echo   Double-click "CliniView DICOM Web" on your Desktop
 echo   or run start_server.bat to launch the software.
 echo ============================================================
 pause
