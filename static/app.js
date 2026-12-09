@@ -479,7 +479,7 @@ async function openStudy(studyUid, switchToViewer = true) {
   }
 
   // Show Diagnosis Master dropdown for CR / X-Ray modality patients
-  const mod = (study.modality || "").toUpperCase();
+  const mod = (study.modality || "").trim().toUpperCase();
   const isCR = ["CR", "DX", "RG", "XR", "X-RAY"].includes(mod);
   const masterWrap = $("#cr-master-wrap");
   const masterSel = $("#select-diagnosis-master");
