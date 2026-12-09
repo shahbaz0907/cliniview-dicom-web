@@ -82,6 +82,11 @@
         <span>Viewer &amp; Editor</span>
       </button>
       <div class="step-line" data-screen-line="viewer"></div>
+      <button class="nav-step" data-tab="masters" data-screen="viewer">
+        <span class="step-icon">📝</span>
+        <span>Diagnosis Masters</span>
+      </button>
+      <div class="step-line" data-screen-line="viewer"></div>
       <button class="nav-step" data-tab="network" data-screen="network">
         <span class="step-icon">📡</span>
         <span>Machine &amp; Network</span>
@@ -123,7 +128,14 @@
           <p class="muted">Studies pushed from your imaging machines or fetched via DICOM Query/Retrieve appear here automatically.</p>
         </div>
         <div class="search-row">
-          <input type="text" id="study-search" placeholder="Search Patient Name, ID, Description..." />
+          <input type="text" id="study-search" placeholder="Search Patient Name, ID, Hospital..." />
+          <select id="study-group-by" title="Group studies by">
+            <option value="date_modality">Group: Date &rarr; Modality</option>
+            <option value="date">Group: Date Only</option>
+            <option value="modality">Group: Modality Only</option>
+            <option value="hospital">Group: Hospital</option>
+            <option value="none">No Grouping</option>
+          </select>
           <button class="btn btn-primary" id="btn-refresh-studies">Refresh</button>
         </div>
       </div>
@@ -134,6 +146,7 @@
             <tr>
               <th>Patient Name</th>
               <th>Patient ID</th>
+              <th>Hospital Name</th>
               <th>Sex / DOB</th>
               <th>Study Date</th>
               <th>Description</th>
@@ -144,7 +157,7 @@
             </tr>
           </thead>
           <tbody id="studies-tbody">
-            <tr><td colspan="9" class="empty-cell">Loading studies...</td></tr>
+            <tr><td colspan="10" class="empty-cell">Loading studies...</td></tr>
           </tbody>
         </table>
       </div>
@@ -196,6 +209,7 @@
               <button class="btn btn-secondary btn-sm" id="btn-export-dcm">⬇ .DCM</button>
               <button class="btn btn-secondary btn-sm" id="btn-export-png">⬇ .PNG</button>
               <button class="btn btn-secondary btn-sm" id="btn-export-pdf">📄 PDF Report</button>
+              <button class="btn btn-secondary btn-sm" id="btn-picture-slides">🖼️ Picture Slides</button>
             </div>
           </div>
 
@@ -241,7 +255,12 @@
               <label>Study Description <input type="text" name="study_description" /></label>
               <label>Referring Physician <input type="text" name="referring_physician" /></label>
               <label>Performing Physician <input type="text" name="performing_physician" /></label>
-              <label>Institution Name <input type="text" name="institution_name" /></label>
+              <label>Institution / Hospital Name <input type="text" name="institution_name" /></label>
+              <label id="cr-master-wrap" class="hidden">Diagnosis Master Format (CR / X-Ray)
+                <select id="select-diagnosis-master">
+                  <option value="">-- Select Diagnosis Template --</option>
+                </select>
+              </label>
               <label>Doctor Findings / Clinical Notes
                 <textarea name="clinical_notes" rows="5" placeholder="Enter ultrasound findings, impressions, and recommendations..."></textarea>
               </label>
@@ -496,7 +515,85 @@
         </table>
       </div>
     </section>
+
+    <!-- TAB: DIAGNOSIS MASTERS -->
+    <section id="tab-masters" class="tab-panel">
+      <div class="panel-header">
+        <div>
+          <h1>Diagnosis Report Masters</h1>
+          <p class="muted">Configure reusable diagnosis report templates (e.g. COPD, Chest PA, Whole Spine) for doctors to load into CR / X-Ray findings.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-refresh-masters">Refresh</button>
+      </div>
+      <div class="admin-grid">
+        <div class="card">
+          <h2 id="master-form-title">Add Diagnosis Master</h2>
+          <form id="master-form" class="meta-form">
+            <input type="hidden" id="edit-master-id" value="" />
+            <label>Diagnosis Area Name
+              <input type="text" id="m-name" required placeholder="e.g. COPD" />
+            </label>
+            <label>Modality / Investigation Type
+              <select id="m-modality">
+                <option value="CR">CR (X-Ray)</option>
+                <option value="US">US (Ultrasound)</option>
+                <option value="DX">DX</option>
+                <option value="CT">CT</option>
+                <option value="MR">MR</option>
+                <option value="ALL">ALL Modalities</option>
+              </select>
+            </label>
+            <label>Diagnosis Report Template
+              <textarea id="m-template" rows="10" required placeholder="X RAY CHEST PA VIEW&#10;&#10;Prominent bronchovascular markings...&#10;&#10;IMPRESSION:&#10;..."></textarea>
+            </label>
+            <label class="chk"><input type="checkbox" id="m-active" checked /> Active</label>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary" id="btn-save-master">Save Template</button>
+              <button type="button" class="btn btn-secondary" id="btn-reset-master">Reset</button>
+            </div>
+          </form>
+        </div>
+        <div class="card table-card">
+          <div class="card-subhdr">Configured Diagnosis Templates</div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Diagnosis Name</th>
+                <th>Modality</th>
+                <th>Status</th>
+                <th>Template Preview</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="masters-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </main>
+  </div>
+
+  <!-- PICTURE SLIDES GRID MODAL -->
+  <div id="slides-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-badge">PICTURE SLIDES</div>
+      <h2>Export Picture Slides PDF</h2>
+      <p class="muted" style="margin-bottom:14px;">Choose the grid layout for printing study images (maximum 4 columns).</p>
+      <form id="slides-form" class="meta-form">
+        <div class="form-row-2">
+          <label>Columns (1 – 4 max)
+            <input type="number" id="slides-cols" min="1" max="4" value="2" required />
+          </label>
+          <label>Rows per Page (1 – 6)
+            <input type="number" id="slides-rows" min="1" max="6" value="3" required />
+          </label>
+        </div>
+        <div class="btn-row" style="justify-content:flex-end;margin-top:8px;">
+          <button type="button" class="btn btn-secondary" id="btn-slides-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Open Picture Slides</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- WELCOME TUTORIAL POPUP -->

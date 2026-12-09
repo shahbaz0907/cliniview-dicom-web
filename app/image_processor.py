@@ -315,62 +315,168 @@ def export_modified_dicom_bytes(
     return buf.getvalue()
 
 
+def _draw_report_header(c: canvas.Canvas, width: float, height: float, study: dict[str, Any]) -> float:
+    """Draw clinical report header matching the hospital radiology report layout (no images)."""
+    doc_name = (study.get("performing_physician") or "").strip() or "Consultant Radiologist"
+    inst_name = (study.get("institution_name") or "").strip() or "CliniView DICOM Web"
+
+    y = height - 48
+    c.setFillColorRGB(0.08, 0.08, 0.08)
+    c.setFont("Helvetica-Bold", 15)
+    c.drawString(42, y, doc_name)
+    y -= 15
+    c.setFont("Helvetica", 9.5)
+    c.setFillColorRGB(0.25, 0.25, 0.25)
+    c.drawString(42, y, f"M.D. Radiodiagnosis (Consultant Radiologist)  •  {inst_name}")
+
+    y -= 18
+    c.setStrokeColorRGB(0.15, 0.15, 0.15)
+    c.setLineWidth(1.0)
+    c.line(42, y, width - 42, y)
+
+    # Patient & Visit Details
+    y -= 18
+    patient_name = (study.get("patient_name") or "UNKNOWN").replace("^", " ").strip().upper()
+    patient_id = (study.get("patient_id") or "-").strip()
+    dob = (study.get("patient_birth_date") or "-").strip()
+    sex = (study.get("patient_sex") or "-").strip()
+    visit_date = (study.get("study_date") or "-").strip()
+    ref_doc = (study.get("referring_physician") or "-").replace("^", " ").strip()
+    acc_no = (study.get("accession_number") or "-").strip()
+    modality = (study.get("modality") or "US").strip()
+
+    c.setFillColorRGB(0.05, 0.05, 0.05)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawString(42, y, patient_name)
+    c.setFont("Helvetica", 9.5)
+    c.drawString(280, y, f"DOB: {dob}  |  Sex: {sex}")
+    c.drawRightString(width - 42, y, f"Visit Date: {visit_date}")
+
+    y -= 15
+    c.drawString(42, y, f"Patient ID: [{patient_id}]   |   Ref #: {acc_no}")
+    c.drawRightString(width - 42, y, f"Modality: {modality}   |   Ext. Ref. Doctor: {ref_doc}")
+
+    y -= 10
+    c.line(42, y, width - 42, y)
+    return y - 24
+
+
 def export_study_pdf_bytes(
     study: dict[str, Any],
-    instances: list[dict[str, Any]],
+    instances: list[dict[str, Any]] | None = None,
 ) -> bytes:
-    """Generate a clinical ultrasound PDF report with patient info, notes, and annotated images."""
+    """Generate a clinical radiology PDF report (text-only, no images)."""
+    import textwrap
+
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     width, height = A4
 
-    # Header
-    c.setFillColorRGB(0.06, 0.09, 0.13)
-    c.rect(0, height - 72, width, 72, fill=1, stroke=0)
-    c.setFillColorRGB(0.0, 0.75, 0.95)
-    c.setFont("Helvetica-Bold", 16)
-    c.drawString(36, height - 36, "CliniView DICOM Web - Diagnostic Imaging Report")
-    c.setFillColorRGB(0.85, 0.9, 0.95)
-    c.setFont("Helvetica", 9)
-    c.drawString(36, height - 54, f"Institution: {study.get('institution_name') or 'SIHDC Clinic'}   |   Modality: {study.get('modality', 'US')}")
+    y = _draw_report_header(c, width, height, study)
 
-    # Patient Info Box
-    y = height - 98
-    c.setFillColorRGB(0.1, 0.1, 0.1)
-    c.setFont("Helvetica-Bold", 11)
-    c.drawString(36, y, "Patient & Study Information")
-    y -= 16
-    c.setFont("Helvetica", 10)
-    info_lines = [
-        f"Patient Name: {study.get('patient_name', '-')}",
-        f"Patient ID: {study.get('patient_id', '-')}    Sex: {study.get('patient_sex', '-')}    DOB: {study.get('patient_birth_date', '-')}",
-        f"Study Date: {study.get('study_date', '-')}    Description: {study.get('study_description', '-')}",
-        f"Referring Physician: {study.get('referring_physician', '-')}    Performing: {study.get('performing_physician', '-')}",
-    ]
-    for line in info_lines:
-        c.drawString(36, y, line)
-        y -= 14
+    notes_raw = (study.get("clinical_notes") or "").strip()
+    lines = notes_raw.splitlines() if notes_raw else []
+    report_title = (study.get("study_description") or "").strip().upper()
 
-    # Clinical Notes
-    notes = (study.get("clinical_notes") or "").strip()
-    if notes:
-        y -= 6
+    # If the first line of clinical notes looks like a short heading (e.g. X RAY CHEST PA VIEW), use it as report title
+    body_lines = lines
+    if lines and len(lines[0].strip()) <= 65 and lines[0].strip().isupper():
+        report_title = lines[0].strip()
+        body_lines = lines[1:]
+    if not report_title:
+        report_title = f"{study.get('modality', 'IMAGING')} RADIOLOGY REPORT"
+
+    # Underlined Bold Report Title
+    c.setFont("Helvetica-Bold", 11.5)
+    c.setFillColorRGB(0.05, 0.05, 0.05)
+    c.drawString(42, y, report_title)
+    title_w = c.stringWidth(report_title, "Helvetica-Bold", 11.5)
+    c.setLineWidth(0.8)
+    c.line(42, y - 2, 42 + title_w, y - 2)
+    y -= 24
+
+    # Findings Body
+    if not body_lines:
+        body_lines = ["No clinical findings entered."]
+
+    for raw_line in body_lines:
+        stripped = raw_line.strip()
+        if not stripped:
+            y -= 10
+            continue
+        is_heading = stripped.endswith(":") or (stripped.isupper() and len(stripped) < 40)
+        font_name = "Helvetica-Bold" if is_heading else "Helvetica"
+        c.setFont(font_name, 10.5)
+        for wrapped in textwrap.wrap(stripped, width=88):
+            if y < 95:
+                c.showPage()
+                y = _draw_report_header(c, width, height, study)
+                c.setFont(font_name, 10.5)
+            c.drawString(42, y, wrapped)
+            y -= 15
+
+    # Footer Signature
+    footer_y = max(58, min(y - 36, 130))
+    if y < 95:
+        c.showPage()
+        footer_y = height - 120
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(42, footer_y, "Thanks for Ref.,")
+    sig_x = width - 200
+    c.setLineWidth(0.8)
+    c.line(sig_x, footer_y + 12, width - 42, footer_y + 12)
+    c.setFont("Helvetica", 9.5)
+    c.drawCentredString((sig_x + width - 42) / 2, footer_y, "Radiologist")
+    doc_name = (study.get("performing_physician") or "").strip()
+    if doc_name:
+        c.drawCentredString((sig_x + width - 42) / 2, footer_y - 13, doc_name)
+
+    c.save()
+    return buf.getvalue()
+
+
+def export_picture_slides_pdf_bytes(
+    study: dict[str, Any],
+    instances: list[dict[str, Any]],
+    cols: int = 2,
+    rows: int = 3,
+) -> bytes:
+    """Generate a Picture Slides PDF arranging annotated images in a configurable grid (max 4 columns)."""
+    cols = max(1, min(int(cols), 4))
+    rows = max(1, min(int(rows), 6))
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    width, height = A4
+
+    margin_x = 28
+    top_header_h = 46
+    margin_bottom = 24
+    gap = 10
+
+    cell_w = (width - 2 * margin_x - gap * (cols - 1)) / cols
+    cell_h = (height - top_header_h - margin_bottom - gap * (rows - 1) - 16) / rows
+
+    def draw_slide_header():
+        c.setFillColorRGB(0.08, 0.12, 0.17)
+        c.rect(0, height - top_header_h, width, top_header_h, fill=1, stroke=0)
+        c.setFillColorRGB(1, 1, 1)
         c.setFont("Helvetica-Bold", 11)
-        c.drawString(36, y, "Doctor Findings / Notes")
-        y -= 14
-        c.setFont("Helvetica", 10)
-        for line in notes.splitlines()[:8]:
-            c.drawString(36, y, line[:100])
-            y -= 13
+        pname = (study.get("patient_name") or "Unknown").replace("^", " ").strip()
+        c.drawString(margin_x, height - 20, f"{pname}  (ID: {study.get('patient_id') or '-'})")
+        c.setFont("Helvetica", 8.5)
+        c.setFillColorRGB(0.75, 0.85, 0.95)
+        c.drawString(
+            margin_x,
+            height - 34,
+            f"Hospital: {study.get('institution_name') or '-'}  |  Date: {study.get('study_date') or '-'}  |  Modality: {study.get('modality') or '-'}",
+        )
 
-    # Images (2 per row)
-    y -= 16
-    col_x = [36, width / 2 + 10]
-    img_w = (width - 92) / 2
-    img_h = 180
-    col_idx = 0
+    draw_slide_header()
+    per_page = cols * rows
+    idx_on_page = 0
 
-    for inst in instances[:8]:
+    for inst in instances:
         try:
             adj = inst.get("adjustments", {})
             img = render_frame_image(
@@ -387,24 +493,29 @@ def export_study_pdf_bytes(
                 colormap=str(adj.get("colormap", "none")),
             )
             img = draw_annotations_on_image(img, inst.get("annotations", []))
-            if y - img_h < 40:
+
+            if idx_on_page >= per_page:
                 c.showPage()
-                y = height - 40
-                col_idx = 0
+                draw_slide_header()
+                idx_on_page = 0
+
+            r_i = idx_on_page // cols
+            c_i = idx_on_page % cols
+            x = margin_x + c_i * (cell_w + gap)
+            y = height - top_header_h - 14 - (r_i + 1) * cell_h - r_i * gap
+
+            c.setFillColorRGB(0, 0, 0)
+            c.rect(x, y, cell_w, cell_h, fill=1, stroke=0)
             c.drawImage(
                 ImageReader(img),
-                col_x[col_idx],
-                y - img_h,
-                width=img_w,
-                height=img_h,
+                x + 2,
+                y + 2,
+                width=cell_w - 4,
+                height=cell_h - 4,
                 preserveAspectRatio=True,
                 anchor="c",
             )
-            if col_idx == 1:
-                col_idx = 0
-                y -= img_h + 18
-            else:
-                col_idx = 1
+            idx_on_page += 1
         except Exception:
             continue
 

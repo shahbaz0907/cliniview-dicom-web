@@ -31,6 +31,7 @@ from app.image_processor import (
     compute_auto_window,
     draw_annotations_on_image,
     export_modified_dicom_bytes,
+    export_picture_slides_pdf_bytes,
     export_study_pdf_bytes,
     extract_dicom_tags,
     load_dicom,
@@ -694,8 +695,96 @@ def download_study_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}_Report.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="{safe_name}_Report.pdf"'},
     )
+
+
+@app.get("/api/studies/{study_uid}/slides.pdf")
+def download_study_slides_pdf(
+    study_uid: str,
+    cols: int = Query(default=2, ge=1, le=4),
+    rows: int = Query(default=3, ge=1, le=6),
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
+    study = db.get_study_detail(study_uid)
+    if not study:
+        raise HTTPException(status_code=404, detail="Study not found")
+    pdf_bytes = export_picture_slides_pdf_bytes(
+        study, study.get("instances", []), cols=cols, rows=rows
+    )
+    safe_name = (study.get("patient_name") or "Patient").replace(" ", "_")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{safe_name}_PictureSlides.pdf"'},
+    )
+
+
+class DiagnosisMasterCreatePayload(BaseModel):
+    name: str
+    modality_type: str = "CR"
+    template_text: str
+    is_active: bool = True
+
+
+class DiagnosisMasterUpdatePayload(BaseModel):
+    name: str | None = None
+    modality_type: str | None = None
+    template_text: str | None = None
+    is_active: bool | None = None
+
+
+@app.get("/api/diagnosis-masters")
+def list_diagnosis_masters(
+    modality_type: str = "",
+    active_only: bool = False,
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
+    return {"masters": db.list_diagnosis_masters(modality_type=modality_type, active_only=active_only)}
+
+
+@app.post("/api/diagnosis-masters")
+def create_diagnosis_master(
+    payload: DiagnosisMasterCreatePayload,
+    user: dict[str, Any] = Depends(auth.require_permission(right="write")),
+):
+    if not payload.name.strip() or not payload.template_text.strip():
+        raise HTTPException(status_code=400, detail="Diagnosis name and template text are required")
+    m = db.create_diagnosis_master(
+        name=payload.name,
+        modality_type=payload.modality_type,
+        template_text=payload.template_text,
+        is_active=payload.is_active,
+    )
+    return {"ok": True, "master": m}
+
+
+@app.put("/api/diagnosis-masters/{master_id}")
+def update_diagnosis_master(
+    master_id: int,
+    payload: DiagnosisMasterUpdatePayload,
+    user: dict[str, Any] = Depends(auth.require_permission(right="write")),
+):
+    m = db.update_diagnosis_master(
+        master_id=master_id,
+        name=payload.name,
+        modality_type=payload.modality_type,
+        template_text=payload.template_text,
+        is_active=payload.is_active,
+    )
+    if not m:
+        raise HTTPException(status_code=404, detail="Diagnosis master not found")
+    return {"ok": True, "master": m}
+
+
+@app.delete("/api/diagnosis-masters/{master_id}")
+def delete_diagnosis_master(
+    master_id: int,
+    user: dict[str, Any] = Depends(auth.require_permission(right="delete")),
+):
+    if not db.delete_diagnosis_master(master_id):
+        raise HTTPException(status_code=404, detail="Diagnosis master not found")
+    return {"ok": True}
 
 
 @app.get("/api/instances/{sop_uid}/frame/{frame_index}")

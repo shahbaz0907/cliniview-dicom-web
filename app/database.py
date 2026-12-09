@@ -131,11 +131,43 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS diagnosis_masters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                modality_type TEXT DEFAULT 'CR',
+                template_text TEXT NOT NULL,
+                is_active INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
         if "tutorial_skipped" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN tutorial_skipped INTEGER DEFAULT 0")
+        cnt = conn.execute("SELECT COUNT(*) AS c FROM diagnosis_masters").fetchone()["c"]
+        if cnt == 0:
+            now = _utc_now()
+            conn.execute(
+                """
+                INSERT INTO diagnosis_masters (name, modality_type, template_text, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    "COPD",
+                    "CR",
+                    "X RAY CHEST PA VIEW\n\n"
+                    "Prominent bronchovascular markings are seen in both lungs.\n"
+                    "Emphysematous both lungs with flattened domes of diaphragm.\n"
+                    "Both costophrenic sinuses are normal.\n"
+                    "Cardiac size is within normal limit.\n"
+                    "Normal bony thorax.\n\n"
+                    "IMPRESSION:\nCOPD.",
+                    now,
+                    now,
+                ),
+            )
 
 
 @contextmanager
@@ -697,3 +729,85 @@ def save_branding(company_name: str, company_logo: str | None = None) -> dict[st
                 (company_logo,),
             )
     return get_branding()
+
+
+# --- Diagnosis Master Templates ---
+
+def list_diagnosis_masters(modality_type: str = "", active_only: bool = False) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        query = "SELECT * FROM diagnosis_masters WHERE 1=1"
+        params: list[Any] = []
+        if active_only:
+            query += " AND is_active = 1"
+        if modality_type.strip():
+            mt = modality_type.strip().upper()
+            query += " AND (UPPER(modality_type) = ? OR UPPER(modality_type) = 'ALL')"
+            params.append(mt)
+        query += " ORDER BY name ASC, id ASC"
+        rows = conn.execute(query, tuple(params)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_active"] = bool(d.get("is_active"))
+            out.append(d)
+        return out
+
+
+def get_diagnosis_master(master_id: int) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM diagnosis_masters WHERE id = ?", (master_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["is_active"] = bool(d.get("is_active"))
+        return d
+
+
+def create_diagnosis_master(
+    name: str,
+    modality_type: str,
+    template_text: str,
+    is_active: bool = True,
+) -> dict[str, Any]:
+    now = _utc_now()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO diagnosis_masters (name, modality_type, template_text, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (name.strip(), modality_type.strip().upper() or "CR", template_text, 1 if is_active else 0, now, now),
+        )
+        mid = int(cur.lastrowid)
+    return get_diagnosis_master(mid)  # type: ignore[return-value]
+
+
+def update_diagnosis_master(
+    master_id: int,
+    name: str | None = None,
+    modality_type: str | None = None,
+    template_text: str | None = None,
+    is_active: bool | None = None,
+) -> dict[str, Any] | None:
+    if not get_diagnosis_master(master_id):
+        return None
+    updates: dict[str, Any] = {"updated_at": _utc_now(), "id": master_id}
+    if name is not None:
+        updates["name"] = name.strip()
+    if modality_type is not None:
+        updates["modality_type"] = modality_type.strip().upper() or "CR"
+    if template_text is not None:
+        updates["template_text"] = template_text
+    if is_active is not None:
+        updates["is_active"] = 1 if is_active else 0
+    cols = [k for k in updates if k != "id"]
+    set_clause = ", ".join(f"{k} = :{k}" for k in cols)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE diagnosis_masters SET {set_clause} WHERE id = :id", updates)
+    return get_diagnosis_master(master_id)
+
+
+def delete_diagnosis_master(master_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM diagnosis_masters WHERE id = ?", (master_id,))
+        return cur.rowcount > 0

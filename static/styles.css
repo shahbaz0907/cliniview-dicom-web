@@ -468,3 +468,14 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; color: #58d5
   .incoming-alert-container { left: 12px; right: 12px; max-width: none; top: auto; bottom: 12px; }
 }
 
+.study-row { cursor: pointer; }
+.study-row:hover td { background: rgba(0, 168, 232, 0.09) !important; }
+.group-hdr-row td {
+  background: #101923 !important; color: #58d5ff; font-weight: 700; font-size: 13.5px;
+  border-top: 1px solid #263647; border-bottom: 1px solid #263647; padding: 8px 12px;
+}
+.subgroup-hdr-row td {
+  background: #141d26 !important; color: #9ec5e6; font-weight: 600; font-size: 13px;
+  padding: 6px 12px 6px 26px; border-bottom: 1px solid var(--border);
+}
+

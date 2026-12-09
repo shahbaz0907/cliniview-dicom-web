@@ -77,6 +77,7 @@ function switchTab(tabName) {
   if (tabName === "logs") loadLogs();
   if (tabName === "network") loadStatus();
   if (tabName === "admin") loadAdminPanel();
+  if (tabName === "masters") loadDiagnosisMasters();
   if (tabName === "viewer") resizeCanvas();
 }
 
@@ -329,53 +330,124 @@ $("#btn-query-machine").addEventListener("click", async () => {
   }
 });
 
-// --- Studies Worklist ---
+// --- Studies Worklist (with Hospital, Date & Modality Grouping, Row Click) ---
+function _formatStudyDate(raw) {
+  const s = (raw || "").trim();
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  return s || "Unknown Date";
+}
+
+function _buildStudyRow(s) {
+  const isNew = state.unreadStudies.has(s.study_instance_uid);
+  const hospital = (s.institution_name || "").trim() || (s.calling_ae_title || "").trim() || "-";
+  const tr = document.createElement("tr");
+  tr.className = isNew ? "study-row new-row" : "study-row";
+  tr.title = hasScreen("viewer") ? "Click row to open in Viewer & Editor" : "";
+  tr.innerHTML = `
+    <td><strong>${s.patient_name || "Unknown"}</strong>${isNew ? '<span class="badge-new">NEW</span>' : ""}</td>
+    <td>${s.patient_id || "-"}</td>
+    <td>${hospital}</td>
+    <td>${s.patient_sex || "-"} / ${s.patient_birth_date || "-"}</td>
+    <td>${_formatStudyDate(s.study_date)}</td>
+    <td>${s.study_description || "-"}</td>
+    <td><span class="badge">${s.modality || "US"}</span></td>
+    <td>${s.image_count || 0} ${s.cine_count ? `(${s.cine_count} cine)` : ""}</td>
+    <td>${s.calling_ae_title || "-"} <span class="muted">${s.source_ip || ""}</span></td>
+    <td style="display:flex;gap:6px;">
+      <a class="btn btn-secondary btn-sm btn-pdf-row" href="/api/studies/${encodeURIComponent(s.study_instance_uid)}/report.pdf" target="_blank">PDF</a>
+      ${hasRight("delete") ? '<button class="btn btn-danger btn-sm btn-del">Del</button>' : ""}
+    </td>
+  `;
+  if (hasScreen("viewer")) {
+    tr.addEventListener("click", () => openStudy(s.study_instance_uid, true));
+  }
+  const pdfLink = tr.querySelector(".btn-pdf-row");
+  if (pdfLink) pdfLink.addEventListener("click", (e) => e.stopPropagation());
+  const delBtn = tr.querySelector(".btn-del");
+  if (delBtn) {
+    delBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Delete study for ${s.patient_name}?`)) return;
+      await api(`/api/studies/${encodeURIComponent(s.study_instance_uid)}`, { method: "DELETE" });
+      toast("Study deleted.");
+      loadStudies();
+    });
+  }
+  return tr;
+}
+
 async function loadStudies() {
   const q = $("#study-search").value || "";
+  const groupBy = $("#study-group-by")?.value || "date_modality";
   const data = await api(`/api/studies?search=${encodeURIComponent(q)}`);
   state.studies = data.studies || [];
   const tbody = $("#studies-tbody");
   if (!state.studies.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">No studies yet. Push images from GE LOGIQ Totus or click "+ Import .DCM".</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-cell">No studies yet. Push images from scanner or click "+ Import .DCM".</td></tr>`;
     return;
   }
   tbody.innerHTML = "";
-  state.studies.forEach((s) => {
-    const isNew = state.unreadStudies.has(s.study_instance_uid);
-    const tr = document.createElement("tr");
-    if (isNew) tr.className = "new-row";
-    tr.innerHTML = `
-      <td><strong>${s.patient_name || "Unknown"}</strong>${isNew ? '<span class="badge-new">NEW</span>' : ""}</td>
-      <td>${s.patient_id || "-"}</td>
-      <td>${s.patient_sex || "-"} / ${s.patient_birth_date || "-"}</td>
-      <td>${s.study_date || "-"}</td>
-      <td>${s.study_description || "-"}</td>
-      <td><span class="badge">${s.modality || "US"}</span></td>
-      <td>${s.image_count || 0} ${s.cine_count ? `(${s.cine_count} cine)` : ""}</td>
-      <td>${s.calling_ae_title || "-"} <span class="muted">${s.source_ip || ""}</span></td>
-      <td style="display:flex;gap:6px;">
-        ${hasScreen("viewer") ? '<button class="btn btn-primary btn-sm btn-open">Open</button>' : ""}
-        <a class="btn btn-secondary btn-sm" href="/api/studies/${encodeURIComponent(s.study_instance_uid)}/report.pdf" target="_blank">PDF</a>
-        ${hasRight("delete") ? '<button class="btn btn-danger btn-sm btn-del">Del</button>' : ""}
-      </td>
-    `;
-    const openBtn = tr.querySelector(".btn-open");
-    if (openBtn) openBtn.addEventListener("click", () => openStudy(s.study_instance_uid, true));
-    const delBtn = tr.querySelector(".btn-del");
-    if (delBtn) {
-      delBtn.addEventListener("click", async () => {
-        if (!confirm(`Delete study for ${s.patient_name}?`)) return;
-        await api(`/api/studies/${encodeURIComponent(s.study_instance_uid)}`, { method: "DELETE" });
-        toast("Study deleted.");
-        loadStudies();
+
+  if (groupBy === "none") {
+    state.studies.forEach((s) => tbody.appendChild(_buildStudyRow(s)));
+    return;
+  }
+
+  if (groupBy === "date_modality") {
+    const byDate = new Map();
+    state.studies.forEach((s) => {
+      const dKey = _formatStudyDate(s.study_date);
+      if (!byDate.has(dKey)) byDate.set(dKey, []);
+      byDate.get(dKey).push(s);
+    });
+    const sortedDates = Array.from(byDate.keys()).sort((a, b) => b.localeCompare(a));
+    sortedDates.forEach((dateKey) => {
+      const dateList = byDate.get(dateKey);
+      const hdr = document.createElement("tr");
+      hdr.className = "group-hdr-row";
+      hdr.innerHTML = `<td colspan="10">📅 Date: ${dateKey} (${dateList.length} ${dateList.length === 1 ? "study" : "studies"})</td>`;
+      tbody.appendChild(hdr);
+
+      const byMod = new Map();
+      dateList.forEach((s) => {
+        const mKey = (s.modality || "US").toUpperCase();
+        if (!byMod.has(mKey)) byMod.set(mKey, []);
+        byMod.get(mKey).push(s);
       });
-    }
-    tbody.appendChild(tr);
+      Array.from(byMod.keys()).sort().forEach((modKey) => {
+        const modList = byMod.get(modKey);
+        const sub = document.createElement("tr");
+        sub.className = "subgroup-hdr-row";
+        sub.innerHTML = `<td colspan="10">🩻 Modality: ${modKey} (${modList.length})</td>`;
+        tbody.appendChild(sub);
+        modList.forEach((s) => tbody.appendChild(_buildStudyRow(s)));
+      });
+    });
+    return;
+  }
+
+  const groups = new Map();
+  state.studies.forEach((s) => {
+    let key = "";
+    if (groupBy === "date") key = `📅 ${_formatStudyDate(s.study_date)}`;
+    else if (groupBy === "modality") key = `🩻 Modality: ${(s.modality || "US").toUpperCase()}`;
+    else if (groupBy === "hospital") key = `🏥 Hospital: ${(s.institution_name || s.calling_ae_title || "Unknown").trim()}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  });
+  Array.from(groups.keys()).sort().forEach((k) => {
+    const list = groups.get(k);
+    const hdr = document.createElement("tr");
+    hdr.className = "group-hdr-row";
+    hdr.innerHTML = `<td colspan="10">${k} (${list.length})</td>`;
+    tbody.appendChild(hdr);
+    list.forEach((s) => tbody.appendChild(_buildStudyRow(s)));
   });
 }
 
 $("#btn-refresh-studies").addEventListener("click", loadStudies);
 $("#study-search").addEventListener("input", () => loadStudies());
+$("#study-group-by")?.addEventListener("change", () => loadStudies());
 
 $("#dcm-upload-input").addEventListener("change", async (e) => {
   const files = Array.from(e.target.files || []);
@@ -404,6 +476,28 @@ async function openStudy(studyUid, switchToViewer = true) {
   const form = $("#study-meta-form");
   for (const el of form.elements) {
     if (el.name && study[el.name] !== undefined) el.value = study[el.name] || "";
+  }
+
+  // Show Diagnosis Master dropdown for CR / X-Ray modality patients
+  const mod = (study.modality || "").toUpperCase();
+  const isCR = ["CR", "DX", "RG", "XR", "X-RAY"].includes(mod);
+  const masterWrap = $("#cr-master-wrap");
+  const masterSel = $("#select-diagnosis-master");
+  if (masterWrap && masterSel) {
+    masterWrap.classList.toggle("hidden", !isCR);
+    if (isCR) {
+      try {
+        const mData = await api("/api/diagnosis-masters?modality_type=CR&active_only=true");
+        state.crMasters = mData.masters || [];
+        masterSel.innerHTML = `<option value="">-- Select Diagnosis Template --</option>`;
+        state.crMasters.forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m.id;
+          opt.textContent = m.name;
+          masterSel.appendChild(opt);
+        });
+      } catch {}
+    }
   }
 
   const strip = $("#filmstrip-list");
@@ -979,6 +1073,124 @@ $("#btn-export-pdf").addEventListener("click", () => {
   window.open(`/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/report.pdf`, "_blank");
 });
 
+$("#btn-picture-slides")?.addEventListener("click", () => {
+  if (!state.currentStudy) return;
+  $("#slides-modal").classList.remove("hidden");
+});
+$("#btn-slides-cancel")?.addEventListener("click", () => {
+  $("#slides-modal").classList.add("hidden");
+});
+$("#slides-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!state.currentStudy) return;
+  const cols = Math.max(1, Math.min(4, Number($("#slides-cols").value || 2)));
+  const rows = Math.max(1, Math.min(6, Number($("#slides-rows").value || 3)));
+  $("#slides-modal").classList.add("hidden");
+  window.open(
+    `/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/slides.pdf?cols=${cols}&rows=${rows}`,
+    "_blank"
+  );
+});
+
+$("#select-diagnosis-master")?.addEventListener("change", (e) => {
+  const id = Number(e.target.value);
+  if (!id || !state.crMasters) return;
+  const found = state.crMasters.find((m) => m.id === id);
+  if (found) {
+    const ta = $('#study-meta-form textarea[name="clinical_notes"]');
+    if (ta) ta.value = found.template_text;
+    toast(`Loaded '${found.name}' template into Doctor Findings.`);
+  }
+});
+
+// --- Diagnosis Masters Management ---
+function resetMasterForm() {
+  $("#edit-master-id").value = "";
+  $("#master-form-title").textContent = "Add Diagnosis Master";
+  $("#btn-save-master").textContent = "Save Template";
+  $("#m-name").value = "";
+  $("#m-modality").value = "CR";
+  $("#m-template").value = "";
+  $("#m-active").checked = true;
+}
+
+function editMaster(m) {
+  $("#edit-master-id").value = m.id;
+  $("#master-form-title").textContent = `Edit Master: ${m.name}`;
+  $("#btn-save-master").textContent = "Update Template";
+  $("#m-name").value = m.name;
+  $("#m-modality").value = m.modality_type || "CR";
+  $("#m-template").value = m.template_text || "";
+  $("#m-active").checked = Boolean(m.is_active);
+}
+
+async function loadDiagnosisMasters() {
+  try {
+    const data = await api("/api/diagnosis-masters");
+    const tbody = $("#masters-tbody");
+    tbody.innerHTML = "";
+    (data.masters || []).forEach((m) => {
+      const tr = document.createElement("tr");
+      const preview = (m.template_text || "").replace(/\s+/g, " ").slice(0, 80);
+      tr.innerHTML = `
+        <td><strong>${m.name}</strong></td>
+        <td><span class="badge">${m.modality_type}</span></td>
+        <td><span class="badge ${m.is_active ? "badge-ok" : "badge-err"}">${m.is_active ? "Active" : "Inactive"}</span></td>
+        <td class="muted">${preview}${m.template_text.length > 80 ? "..." : ""}</td>
+        <td style="display:flex;gap:6px;">
+          ${hasRight("write") ? '<button class="btn btn-secondary btn-sm btn-m-edit">Edit</button>' : ""}
+          ${hasRight("delete") ? '<button class="btn btn-danger btn-sm btn-m-del">Del</button>' : ""}
+        </td>
+      `;
+      tr.querySelector(".btn-m-edit")?.addEventListener("click", () => editMaster(m));
+      tr.querySelector(".btn-m-del")?.addEventListener("click", async () => {
+        if (!confirm(`Delete template '${m.name}'?`)) return;
+        await api(`/api/diagnosis-masters/${m.id}`, { method: "DELETE" });
+        toast("Template deleted.");
+        loadDiagnosisMasters();
+      });
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+$("#btn-refresh-masters")?.addEventListener("click", loadDiagnosisMasters);
+$("#btn-reset-master")?.addEventListener("click", resetMasterForm);
+
+$("#master-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const editId = $("#edit-master-id").value;
+  const payload = {
+    name: $("#m-name").value.trim(),
+    modality_type: $("#m-modality").value,
+    template_text: $("#m-template").value,
+    is_active: $("#m-active").checked,
+  };
+  try {
+    if (editId) {
+      await api(`/api/diagnosis-masters/${editId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      toast("Diagnosis master updated.");
+    } else {
+      await api("/api/diagnosis-masters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      toast("Diagnosis master created.");
+    }
+    resetMasterForm();
+    loadDiagnosisMasters();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
 $("#study-meta-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!state.currentStudy) return;
@@ -1442,7 +1654,7 @@ function applyPermissions(user) {
   $("#current-user-pill").textContent = `${user.username}${user.is_admin ? " (Admin)" : ""}`;
 
   // Show/hide nav tabs by screen permission
-  const tabScreenMap = { studies: "worklist", viewer: "viewer", network: "network", logs: "logs", admin: "admin" };
+  const tabScreenMap = { studies: "worklist", viewer: "viewer", masters: "viewer", network: "network", logs: "logs", admin: "admin" };
   let firstAllowedTab = null;
   $$(".nav-step").forEach((btn) => {
     const scr = tabScreenMap[btn.dataset.tab];
