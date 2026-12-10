@@ -46,10 +46,32 @@ settings = Settings()
 
 STORAGE_PATH = (BASE_DIR / settings.STORAGE_DIR).resolve()
 DB_FILE_PATH = (BASE_DIR / settings.DB_PATH).resolve()
+DATABASES_DIR = (BASE_DIR / "data" / "databases").resolve()
+ACTIVE_DB_JSON_PATH = (BASE_DIR / "data" / "active_db.json").resolve()
 CONFIG_JSON_PATH = (BASE_DIR / "data" / "runtime_config.json").resolve()
 
 STORAGE_PATH.mkdir(parents=True, exist_ok=True)
 DB_FILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def get_active_db_path() -> Path:
+    if ACTIVE_DB_JSON_PATH.exists():
+        try:
+            data = json.loads(ACTIVE_DB_JSON_PATH.read_text(encoding="utf-8"))
+            p = Path(data.get("db_path", "")).resolve()
+            if p.exists() and p.is_file():
+                return p
+        except Exception:
+            pass
+    return DB_FILE_PATH
+
+
+def set_active_db_path(path: Path) -> Path:
+    resolved = path.resolve()
+    ACTIVE_DB_JSON_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ACTIVE_DB_JSON_PATH.write_text(json.dumps({"db_path": str(resolved)}, indent=2), encoding="utf-8")
+    return resolved
 
 
 def load_runtime_config() -> RuntimeConfig:

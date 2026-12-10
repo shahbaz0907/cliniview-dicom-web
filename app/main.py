@@ -413,6 +413,66 @@ def admin_save_messaging(
     return {"ok": True, "config": masked}
 
 
+# --- Database Backup, Non-Overlapping Import & Switching ---
+
+class DbSwitchPayload(BaseModel):
+    db_id: str
+
+
+@app.get("/api/admin/db/list")
+def admin_db_list(
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True)),
+):
+    return {"databases": db.list_available_databases()}
+
+
+@app.get("/api/admin/db/backup")
+def admin_db_backup(
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True)),
+):
+    filename, raw_bytes = db.backup_active_database_bytes()
+    db.add_auth_log(user["username"], "DB_BACKUP", "", f"Downloaded database backup '{filename}'")
+    return Response(
+        content=raw_bytes,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/admin/db/import")
+async def admin_db_import(
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="create", admin_only=True)),
+):
+    raw = await file.read()
+    try:
+        rec = db.import_database_bytes(file.filename or "imported.db", raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.add_auth_log(user["username"], "DB_IMPORTED", "", f"Imported non-overlapping DB '{rec['name']}'")
+    return {"ok": True, "database": rec}
+
+
+@app.post("/api/admin/db/switch")
+def admin_db_switch(
+    payload: DbSwitchPayload,
+    request: Request,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="write", admin_only=True)),
+):
+    try:
+        target = db.switch_database(payload.db_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    auth.ensure_default_admin()
+    # Force re-login on every database switch
+    token = auth.extract_token_from_request(request)
+    if token:
+        db.delete_session(token)
+    resp = JSONResponse({"ok": True, "switched_to": target.name, "require_login": True})
+    resp.delete_cookie(auth.SESSION_COOKIE_NAME)
+    return resp
+
+
 # --- Odoo Universal Read-Only & Zoom-Only Gateway (Odoo 12 - 18+) ---
 
 @app.get("/api/odoo/ping")
@@ -654,9 +714,25 @@ def get_logs(
 @app.get("/api/studies")
 def list_studies(
     search: str = "",
+    patient_id: str = "",
+    patient_name: str = "",
+    hospital: str = "",
+    study_date: str = "",
+    description: str = "",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=500),
     user: dict[str, Any] = Depends(auth.require_permission(screen="worklist", right="read")),
 ):
-    return {"studies": db.list_studies(search)}
+    return db.list_studies_filtered(
+        search=search,
+        patient_id=patient_id,
+        patient_name=patient_name,
+        hospital=hospital,
+        study_date=study_date,
+        description=description,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @app.post("/api/studies/upload")
@@ -783,10 +859,19 @@ def list_diagnosis_masters(
     return {"masters": db.list_diagnosis_masters(modality_type=modality_type, active_only=active_only)}
 
 
+def _require_master_editor(user: dict[str, Any] = Depends(auth.get_current_user)) -> dict[str, Any]:
+    if user.get("is_admin"):
+        return user
+    rights = set(user.get("rights", []))
+    if "create" in rights or "write" in rights:
+        return user
+    raise HTTPException(status_code=403, detail="Create or Write permission is required to manage templates")
+
+
 @app.post("/api/diagnosis-masters")
 def create_diagnosis_master(
     payload: DiagnosisMasterCreatePayload,
-    user: dict[str, Any] = Depends(auth.require_permission(right="write")),
+    user: dict[str, Any] = Depends(_require_master_editor),
 ):
     if not payload.name.strip() or not payload.template_text.strip():
         raise HTTPException(status_code=400, detail="Diagnosis name and template text are required")
@@ -797,6 +882,115 @@ def create_diagnosis_master(
         is_active=payload.is_active,
     )
     return {"ok": True, "master": m}
+
+
+@app.get("/api/diagnosis-masters/sample.csv")
+def download_diagnosis_master_sample_csv(
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
+    import csv
+    import io
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["name", "modality_type", "template_text", "is_active"])
+    writer.writerow([
+        "NORMAL CHEST PA VIEW",
+        "CR",
+        "X RAY CHEST PA VIEW\n\nBoth lung fields are clear.\nBoth CP angles are clear.\nCardiac size is normal.\n\nIMPRESSION:\nNormal study.",
+        "true",
+    ])
+    writer.writerow([
+        "NORMAL USG ABDOMEN",
+        "US",
+        "U.S.G. OF ABDOMEN\n\nLiver is normal in size and echotexture.\nGall bladder, spleen, pancreas and both kidneys appear normal.\n\nIMPRESSION:\nNormal study.",
+        "true",
+    ])
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="diagnosis_masters_sample.csv"'},
+    )
+
+
+@app.get("/api/diagnosis-masters/sample.xlsx")
+def download_diagnosis_master_sample_xlsx(
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
+    import io
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "DiagnosisMasters"
+    ws.append(["name", "modality_type", "template_text", "is_active"])
+    ws.append([
+        "NORMAL CHEST PA VIEW",
+        "CR",
+        "X RAY CHEST PA VIEW\n\nBoth lung fields are clear.\nBoth CP angles are clear.\nCardiac size is normal.\n\nIMPRESSION:\nNormal study.",
+        "true",
+    ])
+    ws.append([
+        "NORMAL USG ABDOMEN",
+        "US",
+        "U.S.G. OF ABDOMEN\n\nLiver is normal in size and echotexture.\nGall bladder, spleen, pancreas and both kidneys appear normal.\n\nIMPRESSION:\nNormal study.",
+        "true",
+    ])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="diagnosis_masters_sample.xlsx"'},
+    )
+
+
+@app.post("/api/diagnosis-masters/import")
+async def import_diagnosis_masters(
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(_require_master_editor),
+):
+    import csv
+    import io
+
+    raw = await file.read()
+    fname = (file.filename or "").lower()
+    rows_to_import: list[dict[str, Any]] = []
+
+    if fname.endswith(".xlsx") or fname.endswith(".xlsm"):
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        ws = wb.active
+        all_rows = list(ws.iter_rows(values_only=True))
+        if not all_rows:
+            raise HTTPException(status_code=400, detail="Excel file is empty")
+        headers = [str(h or "").strip().lower() for h in all_rows[0]]
+        for r in all_rows[1:]:
+            if not any(r):
+                continue
+            row_map = {headers[i]: (r[i] if i < len(r) else "") for i in range(len(headers))}
+            rows_to_import.append(row_map)
+    elif fname.endswith(".csv"):
+        text = raw.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text))
+        for r in reader:
+            rows_to_import.append({(k or "").strip().lower(): v for k, v in r.items()})
+    else:
+        raise HTTPException(status_code=400, detail="Please upload a .csv or .xlsx file")
+
+    created = 0
+    for item in rows_to_import:
+        name = str(item.get("name") or item.get("diagnosis area name") or "").strip()
+        mod = str(item.get("modality_type") or item.get("modality") or "CR").strip().upper() or "CR"
+        tpl = str(item.get("template_text") or item.get("template") or "").strip()
+        act_raw = str(item.get("is_active") if item.get("is_active") is not None else "true").strip().lower()
+        is_act = act_raw not in ("0", "false", "no", "inactive")
+        if name and tpl:
+            db.create_diagnosis_master(name=name, modality_type=mod, template_text=tpl, is_active=is_act)
+            created += 1
+
+    return {"ok": True, "imported_count": created}
 
 
 @app.put("/api/diagnosis-masters/{master_id}")

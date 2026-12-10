@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CliniView DICOM Web — Clinical PACS &amp; Viewer</title>
-  <link rel="stylesheet" href="/styles.css?v=20261210_1" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_2" />
 </head>
 <body>
   <!-- LOGIN GATEKEEPER -->
@@ -137,7 +137,6 @@
           <p class="muted">Studies pushed from your imaging machines or fetched via DICOM Query/Retrieve appear here automatically.</p>
         </div>
         <div class="search-row">
-          <input type="text" id="study-search" placeholder="Search Patient Name, ID, Hospital..." />
           <select id="study-group-by" title="Group studies by">
             <option value="date_modality">Group: Date &rarr; Modality</option>
             <option value="date">Group: Date Only</option>
@@ -145,8 +144,17 @@
             <option value="hospital">Group: Hospital</option>
             <option value="none">No Grouping</option>
           </select>
+          <button class="btn btn-secondary" id="btn-clear-filters">Clear</button>
           <button class="btn btn-primary" id="btn-refresh-studies">Refresh</button>
         </div>
+      </div>
+
+      <div class="filter-bar">
+        <input type="text" id="f-patient-id" placeholder="Filter Patient ID..." />
+        <input type="text" id="f-patient-name" placeholder="Filter Patient Name..." />
+        <input type="text" id="f-hospital" placeholder="Filter Hospital Name..." />
+        <input type="text" id="f-study-date" placeholder="Study Date (YYYY-MM-DD)..." />
+        <input type="text" id="f-description" placeholder="Filter Description..." />
       </div>
 
       <div class="card table-card">
@@ -169,6 +177,23 @@
             <tr><td colspan="10" class="empty-cell">Loading studies...</td></tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="pagination-bar">
+        <div class="pagination-left">
+          <label>Show
+            <select id="study-page-size">
+              <option value="100" selected>100 / page</option>
+              <option value="200">200 / page</option>
+              <option value="300">300 / page</option>
+            </select>
+          </label>
+          <span id="study-page-info" class="muted">Page 1 of 1 (0 studies)</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-page-prev">&larr; Prev</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-page-next">Next &rarr;</button>
+        </div>
       </div>
     </section>
 
@@ -267,9 +292,12 @@
               <label>Performing Physician <input type="text" name="performing_physician" /></label>
               <label>Institution / Hospital Name <input type="text" name="institution_name" /></label>
               <label id="cr-master-wrap">Diagnosis Master Template
-                <select id="select-diagnosis-master">
-                  <option value="">-- Select Diagnosis Template --</option>
-                </select>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <select id="select-diagnosis-master" style="flex:1;">
+                    <option value="">-- Select Diagnosis Template --</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-to-master" title="Reset notes to selected master template">↺ Reset</button>
+                </div>
               </label>
               <div>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
@@ -537,6 +565,30 @@
       </div>
 
       <div class="card" style="margin-top: 16px;">
+        <h2 style="margin-top:0;">Database Backup, Import &amp; Switching</h2>
+        <p class="muted" style="margin-bottom:12px;">Download a backup of the active database, import a backup file (never overwrites existing databases), or switch between databases (switching requires re-login).</p>
+        <div class="btn-row" style="margin-bottom:12px;">
+          <a class="btn btn-primary" href="/api/admin/db/backup" target="_blank">⬇ Download DB Backup (.db)</a>
+          <label class="btn btn-secondary upload-btn">
+            ⬆ Import Database (.db)
+            <input type="file" id="db-import-input" accept=".db,.sqlite,.sqlite3" hidden />
+          </label>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Database File</th>
+              <th>Size (KB)</th>
+              <th>Last Modified (UTC)</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="db-list-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card" style="margin-top: 16px;">
         <h2 style="margin-top:0;">Odoo API Connector Gateway (Odoo 12 – Latest • Read-Only &amp; Zoom-Only)</h2>
         <p class="muted">Generate an API Key so any Odoo version (12, 13, 14, 15, 16, 17, 18+) can open patient images in Read-Only Zoom-Only mode without edit or delete access.</p>
         <div class="search-row" style="margin: 10px 0;">
@@ -580,9 +632,17 @@
       <div class="panel-header">
         <div>
           <h1>Diagnosis Report Masters</h1>
-          <p class="muted">Configure reusable diagnosis report templates (e.g. COPD, Chest PA, Whole Spine) for doctors to load into CR / X-Ray findings.</p>
+          <p class="muted">Configure reusable diagnosis report templates (e.g. COPD, Chest PA, Whole Spine) or import via CSV / Excel.</p>
         </div>
-        <button class="btn btn-primary" id="btn-refresh-masters">Refresh</button>
+        <div class="btn-row">
+          <a class="btn btn-secondary" href="/api/diagnosis-masters/sample.csv" target="_blank">⬇ Sample CSV</a>
+          <a class="btn btn-secondary" href="/api/diagnosis-masters/sample.xlsx" target="_blank">⬇ Sample Excel</a>
+          <label class="btn btn-secondary upload-btn">
+            ⬆ Import CSV / Excel
+            <input type="file" id="masters-import-input" accept=".csv,.xlsx,.xlsm" hidden />
+          </label>
+          <button class="btn btn-primary" id="btn-refresh-masters">Refresh</button>
+        </div>
       </div>
       <div class="admin-grid">
         <div class="card">
@@ -602,9 +662,13 @@
                 <option value="ALL">ALL Modalities</option>
               </select>
             </label>
-            <label>Diagnosis Report Template
-              <textarea id="m-template" rows="10" required placeholder="X RAY CHEST PA VIEW&#10;&#10;Prominent bronchovascular markings...&#10;&#10;IMPRESSION:&#10;..."></textarea>
-            </label>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span style="font-size:12px;color:var(--muted);">Diagnosis Report Template</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-expand-master-template" title="Open Rich-Text Editor">⤢ Expand Editor</button>
+              </div>
+              <textarea id="m-template" rows="10" style="width:100%;" required placeholder="X RAY CHEST PA VIEW&#10;&#10;Prominent bronchovascular markings...&#10;&#10;IMPRESSION:&#10;..."></textarea>
+            </div>
             <label class="chk"><input type="checkbox" id="m-active" checked /> Active</label>
             <div class="btn-row">
               <button type="submit" class="btn btn-primary" id="btn-save-master">Save Template</button>
@@ -690,6 +754,15 @@
       <button type="button" class="tour-x" id="btn-notes-close-x">&times;</button>
     </div>
     <div class="rich-toolbar">
+      <select id="rte-heading" title="Heading / Paragraph">
+        <option value="P">Paragraph</option>
+        <option value="H1">H1</option>
+        <option value="H2">H2</option>
+        <option value="H3">H3</option>
+        <option value="H4">H4</option>
+        <option value="H5">H5</option>
+        <option value="H6">H6</option>
+      </select>
       <select id="rte-font" title="Font Family">
         <option value="Calibri, sans-serif">Calibri</option>
         <option value="Arial, sans-serif">Arial</option>
@@ -768,6 +841,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=20261210_1"></script>
+  <script src="/app.js?v=20261210_2"></script>
 </body>
 </html>

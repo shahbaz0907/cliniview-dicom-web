@@ -4,6 +4,8 @@ const state = {
   unreadStudies: new Set(),
   unreadInstances: new Set(),
   studies: [],
+  worklistPage: 1,
+  worklistTotal: 0,
   currentStudy: null,
   currentInstance: null,
   currentTags: [],
@@ -386,13 +388,32 @@ function _buildStudyRow(s) {
 }
 
 async function loadStudies() {
-  const q = $("#study-search").value || "";
   const groupBy = $("#study-group-by")?.value || "date_modality";
-  const data = await api(`/api/studies?search=${encodeURIComponent(q)}`);
+  const pageSize = Number($("#study-page-size")?.value || 100);
+  const p = new URLSearchParams({
+    patient_id: $("#f-patient-id")?.value.trim() || "",
+    patient_name: $("#f-patient-name")?.value.trim() || "",
+    hospital: $("#f-hospital")?.value.trim() || "",
+    study_date: $("#f-study-date")?.value.trim() || "",
+    description: $("#f-description")?.value.trim() || "",
+    page: String(state.worklistPage || 1),
+    page_size: String(pageSize),
+  });
+  const data = await api(`/api/studies?${p.toString()}`);
   state.studies = data.studies || [];
+  state.worklistTotal = Number(data.total || 0);
+  const totalPages = Math.max(1, Math.ceil(state.worklistTotal / pageSize));
+  if (state.worklistPage > totalPages) state.worklistPage = totalPages;
+
+  if ($("#study-page-info")) {
+    $("#study-page-info").textContent = `Page ${state.worklistPage} of ${totalPages} (${state.worklistTotal} studies)`;
+  }
+  if ($("#btn-page-prev")) $("#btn-page-prev").disabled = state.worklistPage <= 1;
+  if ($("#btn-page-next")) $("#btn-page-next").disabled = state.worklistPage >= totalPages;
+
   const tbody = $("#studies-tbody");
   if (!state.studies.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="empty-cell">No studies yet. Push images from scanner or click "+ Import .DCM".</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-cell">No matching studies found.</td></tr>`;
     return;
   }
   tbody.innerHTML = "";
@@ -455,8 +476,68 @@ async function loadStudies() {
 }
 
 $("#btn-refresh-studies").addEventListener("click", loadStudies);
-$("#study-search").addEventListener("input", () => loadStudies());
 $("#study-group-by")?.addEventListener("change", () => loadStudies());
+["#f-patient-id", "#f-patient-name", "#f-hospital", "#f-study-date", "#f-description"].forEach((sel) => {
+  $(sel)?.addEventListener("input", () => {
+    state.worklistPage = 1;
+    loadStudies();
+  });
+});
+$("#btn-clear-filters")?.addEventListener("click", () => {
+  ["#f-patient-id", "#f-patient-name", "#f-hospital", "#f-study-date", "#f-description"].forEach((sel) => {
+    if ($(sel)) $(sel).value = "";
+  });
+  state.worklistPage = 1;
+  loadStudies();
+});
+$("#study-page-size")?.addEventListener("change", () => {
+  state.worklistPage = 1;
+  loadStudies();
+});
+$("#btn-page-prev")?.addEventListener("click", () => {
+  if (state.worklistPage > 1) {
+    state.worklistPage -= 1;
+    loadStudies();
+  }
+});
+$("#btn-page-next")?.addEventListener("click", () => {
+  const pageSize = Number($("#study-page-size")?.value || 100);
+  const totalPages = Math.max(1, Math.ceil(state.worklistTotal / pageSize));
+  if (state.worklistPage < totalPages) {
+    state.worklistPage += 1;
+    loadStudies();
+  }
+});
+
+// Top Nav Hover Edge Auto-Slide (no ugly scrollbar)
+(() => {
+  const nav = $("#main-nav");
+  if (!nav) return;
+  let scrollDir = 0;
+  let rafId = null;
+  function tick() {
+    if (scrollDir !== 0) {
+      nav.scrollLeft += scrollDir * 6;
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = null;
+    }
+  }
+  nav.addEventListener("mousemove", (e) => {
+    const rect = nav.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const edge = Math.min(70, rect.width * 0.22);
+    if (nav.scrollWidth <= nav.clientWidth) {
+      scrollDir = 0;
+      return;
+    }
+    if (x < edge) scrollDir = -1;
+    else if (x > rect.width - edge) scrollDir = 1;
+    else scrollDir = 0;
+    if (scrollDir !== 0 && !rafId) rafId = requestAnimationFrame(tick);
+  });
+  nav.addEventListener("mouseleave", () => { scrollDir = 0; });
+})();
 
 $("#dcm-upload-input").addEventListener("change", async (e) => {
   const files = Array.from(e.target.files || []);
@@ -1151,23 +1232,31 @@ $("#send-report-form")?.addEventListener("submit", async (e) => {
   }
 });
 
-// --- Movable Rich-Text Doctor Findings Editor ---
-$("#btn-expand-notes")?.addEventListener("click", () => {
-  const ta = $("#clinical-notes-textarea");
+// --- Movable Rich-Text Editor (Shared for Doctor Findings & Diagnosis Master Template) ---
+let rteTargetTextarea = null;
+
+function openRichEditorFor(textareaEl, titleText) {
+  rteTargetTextarea = textareaEl;
   const rte = $("#rte-area");
-  if (rte && ta) {
-    rte.innerText = ta.value || "";
-  }
+  if (rte && textareaEl) rte.innerText = textareaEl.value || "";
+  const hdrSpan = $("#notes-modal-header span");
+  if (hdrSpan) hdrSpan.textContent = titleText;
   $("#notes-editor-modal").classList.remove("hidden");
+}
+
+$("#btn-expand-notes")?.addEventListener("click", () => {
+  openRichEditorFor($("#clinical-notes-textarea"), "📝 Doctor Findings / Clinical Notes Editor (Drag to Move)");
+});
+$("#btn-expand-master-template")?.addEventListener("click", () => {
+  openRichEditorFor($("#m-template"), "📝 Diagnosis Report Template Editor (Drag to Move)");
 });
 $("#btn-notes-close-x")?.addEventListener("click", () => $("#notes-editor-modal").classList.add("hidden"));
 $("#btn-notes-cancel")?.addEventListener("click", () => $("#notes-editor-modal").classList.add("hidden"));
 $("#btn-notes-apply")?.addEventListener("click", () => {
-  const ta = $("#clinical-notes-textarea");
   const rte = $("#rte-area");
-  if (ta && rte) ta.value = rte.innerText;
+  if (rteTargetTextarea && rte) rteTargetTextarea.value = rte.innerText;
   $("#notes-editor-modal").classList.add("hidden");
-  toast("Updated Doctor Findings. Click 'Save Patient Info & Notes' to save.");
+  toast("Applied changes from Rich-Text Editor.");
 });
 
 $$(".rich-toolbar [data-cmd]").forEach((btn) => {
@@ -1175,6 +1264,10 @@ $$(".rich-toolbar [data-cmd]").forEach((btn) => {
     $("#rte-area").focus();
     document.execCommand(btn.dataset.cmd, false, null);
   });
+});
+$("#rte-heading")?.addEventListener("change", (e) => {
+  $("#rte-area").focus();
+  document.execCommand("formatBlock", false, e.target.value);
 });
 $("#rte-font")?.addEventListener("change", (e) => {
   $("#rte-area").focus();
@@ -1236,9 +1329,45 @@ $("#select-diagnosis-master")?.addEventListener("change", (e) => {
   if (!id || !state.crMasters) return;
   const found = state.crMasters.find((m) => m.id === id);
   if (found) {
-    const ta = $('#study-meta-form textarea[name="clinical_notes"]');
+    const ta = $("#clinical-notes-textarea");
     if (ta) ta.value = found.template_text;
     toast(`Loaded '${found.name}' template into Doctor Findings.`);
+  }
+});
+
+$("#btn-reset-to-master")?.addEventListener("click", () => {
+  const sel = $("#select-diagnosis-master");
+  const ta = $("#clinical-notes-textarea");
+  if (!ta) return;
+  const id = Number(sel?.value || 0);
+  if (id && state.crMasters) {
+    const found = state.crMasters.find((m) => m.id === id);
+    if (found) {
+      ta.value = found.template_text;
+      toast(`Reset Doctor Findings to '${found.name}' default template.`);
+      return;
+    }
+  }
+  if (confirm("No master template selected. Clear Doctor Findings?")) {
+    ta.value = "";
+  }
+});
+
+$("#masters-import-input")?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    const res = await fetch("/api/diagnosis-masters/import", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Import failed");
+    toast(`Imported ${data.imported_count} diagnosis template(s).`);
+    loadDiagnosisMasters();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    e.target.value = "";
   }
 });
 
@@ -1413,12 +1542,38 @@ function editUser(u) {
 async function loadAdminPanel() {
   if (!hasScreen("admin")) return;
   try {
-    const [uData, lData, kData, mData] = await Promise.all([
+    const [uData, lData, kData, mData, dbData] = await Promise.all([
       api("/api/admin/users"),
       api("/api/admin/auth-logs?limit=200"),
       api("/api/admin/odoo-keys"),
       api("/api/admin/messaging"),
+      api("/api/admin/db/list"),
     ]);
+    const dbtbody = $("#db-list-tbody");
+    if (dbtbody) {
+      dbtbody.innerHTML = "";
+      (dbData.databases || []).forEach((d) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${d.name}</strong></td>
+          <td>${d.size_kb} KB</td>
+          <td>${d.modified_at}</td>
+          <td><span class="badge ${d.is_active ? "badge-ok" : ""}">${d.is_active ? "Active" : "Available"}</span></td>
+          <td>${d.is_active ? '<span class="muted">Current</span>' : '<button type="button" class="btn btn-primary btn-sm btn-db-switch">Switch</button>'}</td>
+        `;
+        tr.querySelector(".btn-db-switch")?.addEventListener("click", async () => {
+          if (!confirm(`Switch active database to '${d.name}'? You will be logged out and required to sign in again.`)) return;
+          await api("/api/admin/db/switch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ db_id: d.id }),
+          });
+          toast(`Switched to '${d.name}'. Please sign in.`);
+          showLogin();
+        });
+        dbtbody.appendChild(tr);
+      });
+    }
     const mc = mData.config || {};
     if ($("#msg-smtp-host")) {
       $("#msg-smtp-host").value = mc.smtp_host || "";
@@ -1528,6 +1683,24 @@ $("#messaging-form")?.addEventListener("submit", async (e) => {
     toast("Messaging settings saved.");
   } catch (err) {
     toast(err.message);
+  }
+});
+
+$("#db-import-input")?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    const res = await fetch("/api/admin/db/import", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Database import failed");
+    toast(`Imported database as '${data.database.name}' (existing databases preserved).`);
+    loadAdminPanel();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    e.target.value = "";
   }
 });
 

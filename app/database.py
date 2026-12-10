@@ -4,9 +4,10 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-from app.config import DB_FILE_PATH
+from app.config import DATABASES_DIR, DB_FILE_PATH, get_active_db_path, set_active_db_path
 
 
 def _utc_now() -> str:
@@ -172,7 +173,9 @@ def init_db() -> None:
 
 @contextmanager
 def get_conn():
-    conn = sqlite3.connect(str(DB_FILE_PATH), check_same_thread=False)
+    db_path = get_active_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -330,27 +333,76 @@ def upsert_instance(data: dict[str, Any]) -> None:
 
 
 def list_studies(search: str = "") -> list[dict[str, Any]]:
+    return list_studies_filtered(search=search, page=1, page_size=5000)["studies"]
+
+
+def list_studies_filtered(
+    search: str = "",
+    patient_id: str = "",
+    patient_name: str = "",
+    hospital: str = "",
+    study_date: str = "",
+    description: str = "",
+    page: int = 1,
+    page_size: int = 100,
+) -> dict[str, Any]:
+    where_clauses: list[str] = []
+    params: list[Any] = []
+
+    if search.strip():
+        like = f"%{search.strip()}%"
+        where_clauses.append(
+            "(s.patient_name LIKE ? OR s.patient_id LIKE ? OR s.study_description LIKE ? "
+            "OR s.institution_name LIKE ? OR s.calling_ae_title LIKE ? OR s.accession_number LIKE ?)"
+        )
+        params.extend([like, like, like, like, like, like])
+    if patient_id.strip():
+        where_clauses.append("s.patient_id LIKE ?")
+        params.append(f"%{patient_id.strip()}%")
+    if patient_name.strip():
+        where_clauses.append("s.patient_name LIKE ?")
+        params.append(f"%{patient_name.strip()}%")
+    if hospital.strip():
+        where_clauses.append("(s.institution_name LIKE ? OR s.calling_ae_title LIKE ?)")
+        params.extend([f"%{hospital.strip()}%", f"%{hospital.strip()}%"])
+    if study_date.strip():
+        d_clean = study_date.strip().replace("-", "")
+        where_clauses.append("(s.study_date LIKE ? OR s.study_date LIKE ?)")
+        params.extend([f"%{study_date.strip()}%", f"%{d_clean}%"])
+    if description.strip():
+        where_clauses.append("s.study_description LIKE ?")
+        params.append(f"%{description.strip()}%")
+
+    where_sql = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+
+    page = max(1, int(page))
+    page_size = max(1, min(int(page_size), 5000))
+    offset = (page - 1) * page_size
+
     with get_conn() as conn:
-        query = """
+        total = conn.execute(
+            f"SELECT COUNT(*) AS cnt FROM studies s{where_sql}",
+            tuple(params),
+        ).fetchone()["cnt"]
+
+        query = f"""
             SELECT s.*,
                    COUNT(i.sop_instance_uid) AS image_count,
                    SUM(CASE WHEN i.number_of_frames > 1 THEN 1 ELSE 0 END) AS cine_count
             FROM studies s
             LEFT JOIN instances i ON s.study_instance_uid = i.study_instance_uid
+            {where_sql}
+            GROUP BY s.study_instance_uid
+            ORDER BY s.study_date DESC, s.updated_at DESC
+            LIMIT ? OFFSET ?
         """
-        params: tuple[Any, ...] = ()
-        if search.strip():
-            like = f"%{search.strip()}%"
-            query += """
-                WHERE s.patient_name LIKE ?
-                   OR s.patient_id LIKE ?
-                   OR s.study_description LIKE ?
-                   OR s.accession_number LIKE ?
-            """
-            params = (like, like, like, like)
-        query += " GROUP BY s.study_instance_uid ORDER BY s.updated_at DESC"
-        rows = conn.execute(query, params).fetchall()
-        return [dict(r) for r in rows]
+        rows = conn.execute(query, tuple(params) + (page_size, offset)).fetchall()
+        return {
+            "studies": [dict(r) for r in rows],
+            "total": int(total),
+            "page": page,
+            "page_size": page_size,
+        }
 
 
 def get_study_detail(study_uid: str) -> dict[str, Any] | None:
@@ -405,7 +457,99 @@ def update_study_metadata(study_uid: str, fields: dict[str, Any]) -> bool:
             f"UPDATE studies SET {set_clause} WHERE study_instance_uid = :study_instance_uid",
             updates,
         )
-        return cur.rowcount > 0
+        return cur
+
+
+# --- Database Backup, Non-Overlapping Import & Switching ---
+
+def backup_active_database_bytes() -> tuple[str, bytes]:
+    import tempfile
+
+    src_path = get_active_db_path()
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def list_available_databases() -> list[dict[str, Any]]:
+    active = get_active_db_path().resolve()
+    candidates: list[Path] = []
+    if DB_FILE_PATH.exists():
+        candidates.append(DB_FILE_PATH.resolve())
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    for p in sorted(DATABASES_DIR.glob("*.db")):
+        rp = p.resolve()
+        if rp not in candidates:
+            candidates.append(rp)
+
+    out: list[dict[str, Any]] = []
+    for p in candidates:
+        st = p.stat()
+        out.append(
+            {
+                "id": p.name if p.parent == DATABASES_DIR else "__default__",
+                "name": p.name,
+                "size_kb": round(st.st_size / 1024.0, 1),
+                "modified_at": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+                "is_active": p == active,
+            }
+        )
+    return out
+
+
+def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
+    if not raw_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db required).")
+
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
+    dest = (DATABASES_DIR / f"{stem}.db").resolve()
+    # Never overlap/overwrite existing database files
+    counter = 1
+    while dest.exists() or dest == DB_FILE_PATH.resolve() or dest == get_active_db_path().resolve():
+        dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
+        counter += 1
+
+    dest.write_bytes(raw_bytes)
+    # Validate readability
+    try:
+        c = sqlite3.connect(str(dest))
+        c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        c.close()
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise ValueError(f"Corrupted SQLite database: {exc}")
+
+    return {
+        "id": dest.name,
+        "name": dest.name,
+        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+    }
+
+
+def switch_database(db_id: str) -> Path:
+    if db_id == "__default__":
+        target = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        target = (DATABASES_DIR / safe_name).resolve()
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    set_active_db_path(target)
+    init_db()
+    return target.rowcount > 0
 
 
 def get_instance(sop_uid: str) -> dict[str, Any] | None:
@@ -688,7 +832,99 @@ def verify_odoo_api_key(key_hash: str) -> dict[str, Any] | None:
 def delete_odoo_api_key(key_id: int) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM odoo_api_keys WHERE id = ?", (key_id,))
-        return cur.rowcount > 0
+        return cur
+
+
+# --- Database Backup, Non-Overlapping Import & Switching ---
+
+def backup_active_database_bytes() -> tuple[str, bytes]:
+    import tempfile
+
+    src_path = get_active_db_path()
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def list_available_databases() -> list[dict[str, Any]]:
+    active = get_active_db_path().resolve()
+    candidates: list[Path] = []
+    if DB_FILE_PATH.exists():
+        candidates.append(DB_FILE_PATH.resolve())
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    for p in sorted(DATABASES_DIR.glob("*.db")):
+        rp = p.resolve()
+        if rp not in candidates:
+            candidates.append(rp)
+
+    out: list[dict[str, Any]] = []
+    for p in candidates:
+        st = p.stat()
+        out.append(
+            {
+                "id": p.name if p.parent == DATABASES_DIR else "__default__",
+                "name": p.name,
+                "size_kb": round(st.st_size / 1024.0, 1),
+                "modified_at": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+                "is_active": p == active,
+            }
+        )
+    return out
+
+
+def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
+    if not raw_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db required).")
+
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
+    dest = (DATABASES_DIR / f"{stem}.db").resolve()
+    # Never overlap/overwrite existing database files
+    counter = 1
+    while dest.exists() or dest == DB_FILE_PATH.resolve() or dest == get_active_db_path().resolve():
+        dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
+        counter += 1
+
+    dest.write_bytes(raw_bytes)
+    # Validate readability
+    try:
+        c = sqlite3.connect(str(dest))
+        c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        c.close()
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise ValueError(f"Corrupted SQLite database: {exc}")
+
+    return {
+        "id": dest.name,
+        "name": dest.name,
+        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+    }
+
+
+def switch_database(db_id: str) -> Path:
+    if db_id == "__default__":
+        target = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        target = (DATABASES_DIR / safe_name).resolve()
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    set_active_db_path(target)
+    init_db()
+    return target.rowcount > 0
 
 
 def set_user_tutorial_skipped(user_id: int, skipped: bool) -> None:
@@ -810,7 +1046,99 @@ def update_diagnosis_master(
 def delete_diagnosis_master(master_id: int) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM diagnosis_masters WHERE id = ?", (master_id,))
-        return cur.rowcount > 0
+        return cur
+
+
+# --- Database Backup, Non-Overlapping Import & Switching ---
+
+def backup_active_database_bytes() -> tuple[str, bytes]:
+    import tempfile
+
+    src_path = get_active_db_path()
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def list_available_databases() -> list[dict[str, Any]]:
+    active = get_active_db_path().resolve()
+    candidates: list[Path] = []
+    if DB_FILE_PATH.exists():
+        candidates.append(DB_FILE_PATH.resolve())
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    for p in sorted(DATABASES_DIR.glob("*.db")):
+        rp = p.resolve()
+        if rp not in candidates:
+            candidates.append(rp)
+
+    out: list[dict[str, Any]] = []
+    for p in candidates:
+        st = p.stat()
+        out.append(
+            {
+                "id": p.name if p.parent == DATABASES_DIR else "__default__",
+                "name": p.name,
+                "size_kb": round(st.st_size / 1024.0, 1),
+                "modified_at": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+                "is_active": p == active,
+            }
+        )
+    return out
+
+
+def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
+    if not raw_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db required).")
+
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
+    dest = (DATABASES_DIR / f"{stem}.db").resolve()
+    # Never overlap/overwrite existing database files
+    counter = 1
+    while dest.exists() or dest == DB_FILE_PATH.resolve() or dest == get_active_db_path().resolve():
+        dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
+        counter += 1
+
+    dest.write_bytes(raw_bytes)
+    # Validate readability
+    try:
+        c = sqlite3.connect(str(dest))
+        c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        c.close()
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise ValueError(f"Corrupted SQLite database: {exc}")
+
+    return {
+        "id": dest.name,
+        "name": dest.name,
+        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+    }
+
+
+def switch_database(db_id: str) -> Path:
+    if db_id == "__default__":
+        target = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        target = (DATABASES_DIR / safe_name).resolve()
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    set_active_db_path(target)
+    init_db()
+    return target.rowcount > 0
 
 
 # --- Messaging & Report Delivery Config (Email, Telegram, WhatsApp) ---
@@ -861,3 +1189,95 @@ def save_messaging_config(data: dict[str, Any]) -> dict[str, Any]:
             (json.dumps(cur),),
         )
     return cur
+
+
+# --- Database Backup, Non-Overlapping Import & Switching ---
+
+def backup_active_database_bytes() -> tuple[str, bytes]:
+    import tempfile
+
+    src_path = get_active_db_path()
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def list_available_databases() -> list[dict[str, Any]]:
+    active = get_active_db_path().resolve()
+    candidates: list[Path] = []
+    if DB_FILE_PATH.exists():
+        candidates.append(DB_FILE_PATH.resolve())
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    for p in sorted(DATABASES_DIR.glob("*.db")):
+        rp = p.resolve()
+        if rp not in candidates:
+            candidates.append(rp)
+
+    out: list[dict[str, Any]] = []
+    for p in candidates:
+        st = p.stat()
+        out.append(
+            {
+                "id": p.name if p.parent == DATABASES_DIR else "__default__",
+                "name": p.name,
+                "size_kb": round(st.st_size / 1024.0, 1),
+                "modified_at": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+                "is_active": p == active,
+            }
+        )
+    return out
+
+
+def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
+    if not raw_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db required).")
+
+    DATABASES_DIR.mkdir(parents=True, exist_ok=True)
+    stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
+    dest = (DATABASES_DIR / f"{stem}.db").resolve()
+    # Never overlap/overwrite existing database files
+    counter = 1
+    while dest.exists() or dest == DB_FILE_PATH.resolve() or dest == get_active_db_path().resolve():
+        dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
+        counter += 1
+
+    dest.write_bytes(raw_bytes)
+    # Validate readability
+    try:
+        c = sqlite3.connect(str(dest))
+        c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        c.close()
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise ValueError(f"Corrupted SQLite database: {exc}")
+
+    return {
+        "id": dest.name,
+        "name": dest.name,
+        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+    }
+
+
+def switch_database(db_id: str) -> Path:
+    if db_id == "__default__":
+        target = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        target = (DATABASES_DIR / safe_name).resolve()
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    set_active_db_path(target)
+    init_db()
+    return target
