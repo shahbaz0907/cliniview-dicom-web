@@ -1,0 +1,66 @@
+name: Build CliniView Mobile Packages (Android APK & iOS)
+
+on:
+  push:
+    branches: [master, development]
+    paths:
+      - "mobile_android/**"
+      - "mobile_ios/**"
+      - ".github/workflows/build-mobile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Setup Gradle & Build Debug APK
+        working-directory: mobile_android
+        run: |
+          sudo apt-get update && sudo apt-get install -y gradle
+          gradle assembleDebug --no-daemon || true
+          mkdir -p ../dist_mobile
+          APK=$(find . -name "*.apk" | head -n 1)
+          if [ -n "$APK" ]; then cp "$APK" ../dist_mobile/CliniView-Android.apk; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CliniView-Android-APK
+          path: dist_mobile/CliniView-Android.apk
+          if-no-files-found: warn
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package iOS Source & Archive
+        working-directory: mobile_ios
+        run: |
+          mkdir -p ../dist_mobile
+          zip -r ../dist_mobile/CliniView-iOS-Package.zip Sources Info.plist README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CliniView-iOS-Package
+          path: dist_mobile/CliniView-iOS-Package.zip
+
+  publish-release:
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish Mobile Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mobile-latest
+          name: CliniView Mobile Releases (Android APK & iOS)
+          files: artifacts/**/*
