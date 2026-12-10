@@ -1429,4 +1429,11 @@ def db_manager_change_password(payload: DBManagerPasswordPayload, request: Reque
     return {"ok": True}
 
 
+@app.get("/favicon.ico")
+def get_favicon():
+    custom_ico = BASE_DIR / "data" / "custom_shortcut.ico"
+    target = custom_ico if custom_ico.exists() else (STATIC_DIR / "app_icon.ico")
+    return FileResponse(str(target), media_type="image/x-icon")
+
+
 app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
