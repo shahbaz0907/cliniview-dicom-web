@@ -7,7 +7,7 @@
     <!-- usesCleartextTraffic="true" allows direct http://192.168.x.x:8080 connection over local clinic Wi-Fi -->
     <application
         android:allowBackup="true"
-        android:label="LOGIQ Totus Viewer"
+        android:label="CliniView DICOM"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">

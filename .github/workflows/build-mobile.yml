@@ -39,7 +39,7 @@ jobs:
           path: dist_mobile/CliniView-Android.apk
 
   build-ios:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Package iOS Source & Archive
