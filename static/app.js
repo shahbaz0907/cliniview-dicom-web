@@ -1772,6 +1772,14 @@ $("#btn-gen-odoo-key").addEventListener("click", async () => {
 });
 
 $("#btn-refresh-admin").addEventListener("click", loadAdminPanel);
+
+$$("#admin-notebook-tabs .admin-nb-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.adminPage;
+    $$("#admin-notebook-tabs .admin-nb-tab").forEach((b) => b.classList.toggle("active", b === btn));
+    $$("#tab-admin .admin-nb-page").forEach((p) => p.classList.toggle("active", p.dataset.adminPage === target));
+  });
+});
 $("#btn-reset-user-form").addEventListener("click", resetUserForm);
 
 $("#user-form").addEventListener("submit", async (e) => {

@@ -441,6 +441,16 @@
         <button class="btn btn-primary" id="btn-refresh-admin">Refresh</button>
       </div>
 
+      <div class="admin-notebook-tabs" id="admin-notebook-tabs">
+        <button type="button" class="admin-nb-tab active" data-admin-page="users">👥 Add / Update Users</button>
+        <button type="button" class="admin-nb-tab" data-admin-page="branding">🏥 Company Profile</button>
+        <button type="button" class="admin-nb-tab" data-admin-page="messaging">💬 Social Media &amp; Email Connector</button>
+        <button type="button" class="admin-nb-tab" data-admin-page="database">🗄️ Database Manager</button>
+        <button type="button" class="admin-nb-tab" data-admin-page="api">🔌 API Connector (Odoo)</button>
+        <button type="button" class="admin-nb-tab" data-admin-page="logs">📋 Activity Logs</button>
+      </div>
+
+      <div class="admin-nb-page" data-admin-page="branding">
       <div class="card" style="margin-bottom: 16px;">
         <h2 style="margin-top:0;">Company / Clinic Branding (Shown on Login &amp; Header)</h2>
         <form id="branding-form" class="branding-grid">
@@ -459,7 +469,9 @@
           </div>
         </form>
       </div>
+      </div>
 
+      <div class="admin-nb-page active" data-admin-page="users">
       <div class="admin-grid">
         <div class="card">
           <h2 id="user-form-title">Add New User</h2>
@@ -524,8 +536,10 @@
           </table>
         </div>
       </div>
+      </div>
 
-      <div class="card" style="margin-top: 16px;">
+      <div class="admin-nb-page" data-admin-page="messaging">
+      <div class="card" style="margin-top: 0;">
         <h2 style="margin-top:0;">Messaging &amp; Report Delivery Credentials (Email / Telegram / WhatsApp)</h2>
         <p class="muted" style="margin-bottom:12px;">Configure credentials so doctors can send PDF Reports directly to clients, doctors, or patients.</p>
         <form id="messaging-form" class="meta-form">
@@ -569,8 +583,10 @@
           </div>
         </form>
       </div>
+      </div>
 
-      <div class="card" style="margin-top: 16px;">
+      <div class="admin-nb-page" data-admin-page="database">
+      <div class="card" style="margin-top: 0;">
         <h2 style="margin-top:0;">Database Backup, Import &amp; Switching</h2>
         <p class="muted" style="margin-bottom:12px;">Download a backup of the active database, import a backup file (never overwrites existing databases), or switch between databases (switching requires re-login).</p>
         <div class="btn-row" style="margin-bottom:12px;">
@@ -593,8 +609,10 @@
           <tbody id="db-list-tbody"></tbody>
         </table>
       </div>
+      </div>
 
-      <div class="card" style="margin-top: 16px;">
+      <div class="admin-nb-page" data-admin-page="api">
+      <div class="card" style="margin-top: 0;">
         <h2 style="margin-top:0;">Odoo API Connector Gateway (Odoo 12 – Latest • Read-Only &amp; Zoom-Only)</h2>
         <p class="muted">Generate an API Key so any Odoo version (12, 13, 14, 15, 16, 17, 18+) can open patient images in Read-Only Zoom-Only mode without edit or delete access.</p>
         <div class="search-row" style="margin: 10px 0;">
@@ -615,8 +633,10 @@
           <tbody id="odoo-keys-tbody"></tbody>
         </table>
       </div>
+      </div>
 
-      <div class="card table-card" style="margin-top: 16px;">
+      <div class="admin-nb-page" data-admin-page="logs">
+      <div class="card table-card" style="margin-top: 0;">
         <div class="card-subhdr" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
           <span>Login &amp; Logout Activity Logger</span>
           <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
@@ -645,6 +665,7 @@
           </thead>
           <tbody id="auth-logs-tbody"></tbody>
         </table>
+      </div>
       </div>
     </section>
 
