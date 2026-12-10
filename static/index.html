@@ -43,6 +43,9 @@
           </div>
         </div>
         <form id="login-form" class="meta-form">
+          <label id="login-db-wrap" class="hidden">Database
+            <select id="login-db-select" name="db_id"></select>
+          </label>
           <label>Username
             <input type="text" id="login-username" name="username" required autocomplete="username" placeholder="Enter your username" />
           </label>
@@ -611,7 +614,22 @@
       </div>
 
       <div class="card table-card" style="margin-top: 16px;">
-        <div class="card-subhdr">Login &amp; Logout Activity Logger</div>
+        <div class="card-subhdr" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <span>Login &amp; Logout Activity Logger</span>
+          <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+            <label style="display:flex;align-items:center;gap:4px;">Rows:
+              <select id="auth-logs-page-size" style="width:auto;padding:4px 8px;">
+                <option value="10">10 / page</option>
+                <option value="20" selected>20 / page</option>
+                <option value="50">50 / page</option>
+                <option value="100">100 / page</option>
+              </select>
+            </label>
+            <button type="button" id="btn-auth-logs-prev" class="btn btn-secondary btn-sm">Prev</button>
+            <span id="auth-logs-page-info" class="muted">Page 1 / 1</span>
+            <button type="button" id="btn-auth-logs-next" class="btn btn-secondary btn-sm">Next</button>
+          </div>
+        </div>
         <table class="data-table">
           <thead>
             <tr>

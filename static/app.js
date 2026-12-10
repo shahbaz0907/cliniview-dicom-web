@@ -1539,12 +1539,77 @@ function editUser(u) {
   });
 }
 
+let authLogsPage = 1;
+let authLogsPageSize = 20;
+let authLogsTotalPages = 1;
+
+function renderAuthLogs(lData) {
+  const atbody = $("#auth-logs-tbody");
+  if (!atbody) return;
+  atbody.innerHTML = "";
+  (lData.logs || []).forEach((l) => {
+    const cls =
+      l.action.includes("SUCCESS") || l.action.includes("CREATED")
+        ? "badge-ok"
+        : l.action.includes("FAILED") || l.action.includes("DELETED")
+        ? "badge-err"
+        : "badge-warn";
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${l.timestamp}</td>
+      <td><strong>${l.username}</strong></td>
+      <td><span class="badge ${cls}">${l.action}</span></td>
+      <td>${l.ip_address || "-"}</td>
+      <td>${l.details || "-"}</td>
+    `;
+    atbody.appendChild(tr);
+  });
+  authLogsPage = lData.page || 1;
+  authLogsTotalPages = lData.total_pages || 1;
+  const infoEl = $("#auth-logs-page-info");
+  if (infoEl) infoEl.textContent = `Page ${authLogsPage} / ${authLogsTotalPages} (${lData.total ?? 0} total)`;
+  const prevBtn = $("#btn-auth-logs-prev");
+  const nextBtn = $("#btn-auth-logs-next");
+  if (prevBtn) prevBtn.disabled = authLogsPage <= 1;
+  if (nextBtn) nextBtn.disabled = authLogsPage >= authLogsTotalPages;
+}
+
+async function loadAuthLogs() {
+  if (!hasScreen("admin")) return;
+  try {
+    const lData = await api(`/api/admin/auth-logs?page=${authLogsPage}&page_size=${authLogsPageSize}`);
+    renderAuthLogs(lData);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+$("#auth-logs-page-size")?.addEventListener("change", (e) => {
+  authLogsPageSize = parseInt(e.target.value, 10) || 20;
+  authLogsPage = 1;
+  loadAuthLogs();
+});
+
+$("#btn-auth-logs-prev")?.addEventListener("click", () => {
+  if (authLogsPage > 1) {
+    authLogsPage -= 1;
+    loadAuthLogs();
+  }
+});
+
+$("#btn-auth-logs-next")?.addEventListener("click", () => {
+  if (authLogsPage < authLogsTotalPages) {
+    authLogsPage += 1;
+    loadAuthLogs();
+  }
+});
+
 async function loadAdminPanel() {
   if (!hasScreen("admin")) return;
   try {
     const [uData, lData, kData, mData, dbData] = await Promise.all([
       api("/api/admin/users"),
-      api("/api/admin/auth-logs?limit=200"),
+      api(`/api/admin/auth-logs?page=${authLogsPage}&page_size=${authLogsPageSize}`),
       api("/api/admin/odoo-keys"),
       api("/api/admin/messaging"),
       api("/api/admin/db/list"),
@@ -1616,25 +1681,7 @@ async function loadAdminPanel() {
       tbody.appendChild(tr);
     });
 
-    const atbody = $("#auth-logs-tbody");
-    atbody.innerHTML = "";
-    (lData.logs || []).forEach((l) => {
-      const cls =
-        l.action.includes("SUCCESS") || l.action.includes("CREATED")
-          ? "badge-ok"
-          : l.action.includes("FAILED") || l.action.includes("DELETED")
-          ? "badge-err"
-          : "badge-warn";
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>${l.timestamp}</td>
-        <td><strong>${l.username}</strong></td>
-        <td><span class="badge ${cls}">${l.action}</span></td>
-        <td>${l.ip_address || "-"}</td>
-        <td>${l.details || "-"}</td>
-      `;
-      atbody.appendChild(tr);
-    });
+    renderAuthLogs(lData);
 
     const ktbody = $("#odoo-keys-tbody");
     ktbody.innerHTML = "";
@@ -2040,6 +2087,27 @@ function applyPermissions(user) {
   if (firstAllowedTab) switchTab(firstAllowedTab);
 }
 
+async function loadLoginDatabases() {
+  const wrap = $("#login-db-wrap");
+  const sel = $("#login-db-select");
+  if (!wrap || !sel) return;
+  try {
+    const res = await fetch("/api/databases");
+    if (!res.ok) return;
+    const data = await res.json();
+    const dbs = data.databases || [];
+    if (dbs.length <= 1) {
+      wrap.classList.add("hidden");
+      sel.innerHTML = "";
+      return;
+    }
+    sel.innerHTML = dbs
+      .map((d) => `<option value="${d.id}" ${d.is_active ? "selected" : ""}>${d.name} (${d.size_kb} KB)${d.is_active ? " [Active]" : ""}</option>`)
+      .join("");
+    wrap.classList.remove("hidden");
+  } catch {}
+}
+
 function showLogin() {
   state.user = null;
   if (state.ws) {
@@ -2051,6 +2119,7 @@ function showLogin() {
   $("#app-shell").classList.add("hidden");
   $("#login-screen").classList.remove("hidden");
   $("#login-password").value = "";
+  loadLoginDatabases();
 }
 
 function enterApp(user) {
@@ -2072,13 +2141,19 @@ $("#login-form").addEventListener("submit", async (e) => {
   const errEl = $("#login-error");
   errEl.classList.add("hidden");
   try {
+    const dbWrap = $("#login-db-wrap");
+    const dbSel = $("#login-db-select");
+    const payload = {
+      username: $("#login-username").value.trim(),
+      password: $("#login-password").value,
+    };
+    if (dbWrap && !dbWrap.classList.contains("hidden") && dbSel?.value) {
+      payload.db_id = dbSel.value;
+    }
     const res = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: $("#login-username").value.trim(),
-        password: $("#login-password").value,
-      }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) {

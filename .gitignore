@@ -7,3 +7,5 @@ dicom_storage/
 *.db
 *.db-shm
 *.db-wal
+
+build/

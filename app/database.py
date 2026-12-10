@@ -549,7 +549,111 @@ def switch_database(db_id: str) -> Path:
         raise FileNotFoundError("Selected database not found.")
     set_active_db_path(target)
     init_db()
-    return target.rowcount > 0
+    return target
+
+
+def list_auth_logs_paginated(page: int = 1, page_size: int = 20) -> dict[str, Any]:
+    safe_page = max(1, int(page))
+    safe_size = max(1, min(200, int(page_size)))
+    offset = (safe_page - 1) * safe_size
+    with get_conn() as conn:
+        total_row = conn.execute("SELECT COUNT(*) AS cnt FROM auth_logs").fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        rows = conn.execute(
+            "SELECT * FROM auth_logs ORDER BY id DESC LIMIT ? OFFSET ?",
+            (safe_size, offset),
+        ).fetchall()
+    total_pages = max(1, (total + safe_size - 1) // safe_size)
+    return {
+        "items": [dict(r) for r in rows],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+    }
+
+
+def backup_database_by_id_bytes(db_id: str) -> tuple[str, bytes]:
+    import tempfile
+
+    if db_id == "__default__" or not db_id:
+        src_path = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        src_path = (DATABASES_DIR / safe_name).resolve()
+    if not src_path.exists() or not src_path.is_file():
+        raise FileNotFoundError("Selected database not found.")
+
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def _hash_master_secret(secret: str, salt_hex: str | None = None) -> str:
+    import hashlib
+    import secrets as _secrets
+
+    salt = bytes.fromhex(salt_hex) if salt_hex else _secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000)
+    return f"{salt.hex()}:{digest.hex()}"
+
+
+def _verify_master_secret(secret: str, stored: str) -> bool:
+    import hashlib
+    import hmac
+
+    if ":" not in stored:
+        return False
+    salt_hex, digest_hex = stored.split(":", 1)
+    try:
+        salt = bytes.fromhex(salt_hex)
+    except ValueError:
+        return False
+    expected = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000).hex()
+    return hmac.compare_digest(expected, digest_hex)
+
+
+def get_app_setting(key: str, default: str = "") -> str:
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row and row["value"] is not None else default
+
+
+def set_app_setting(key: str, value: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+
+
+def verify_db_manager_master_password(password: str) -> bool:
+    stored = get_app_setting("db_manager_master_hash", "").strip()
+    if not stored:
+        stored = _hash_master_secret("CliniView@786")
+        set_app_setting("db_manager_master_hash", stored)
+    return _verify_master_secret(password, stored)
+
+
+def set_db_manager_master_password(new_password: str) -> None:
+    if len(new_password) < 6:
+        raise ValueError("Master password must be at least 6 characters.")
+    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password)).rowcount > 0
 
 
 def get_instance(sop_uid: str) -> dict[str, Any] | None:
@@ -924,7 +1028,111 @@ def switch_database(db_id: str) -> Path:
         raise FileNotFoundError("Selected database not found.")
     set_active_db_path(target)
     init_db()
-    return target.rowcount > 0
+    return target
+
+
+def list_auth_logs_paginated(page: int = 1, page_size: int = 20) -> dict[str, Any]:
+    safe_page = max(1, int(page))
+    safe_size = max(1, min(200, int(page_size)))
+    offset = (safe_page - 1) * safe_size
+    with get_conn() as conn:
+        total_row = conn.execute("SELECT COUNT(*) AS cnt FROM auth_logs").fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        rows = conn.execute(
+            "SELECT * FROM auth_logs ORDER BY id DESC LIMIT ? OFFSET ?",
+            (safe_size, offset),
+        ).fetchall()
+    total_pages = max(1, (total + safe_size - 1) // safe_size)
+    return {
+        "items": [dict(r) for r in rows],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+    }
+
+
+def backup_database_by_id_bytes(db_id: str) -> tuple[str, bytes]:
+    import tempfile
+
+    if db_id == "__default__" or not db_id:
+        src_path = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        src_path = (DATABASES_DIR / safe_name).resolve()
+    if not src_path.exists() or not src_path.is_file():
+        raise FileNotFoundError("Selected database not found.")
+
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def _hash_master_secret(secret: str, salt_hex: str | None = None) -> str:
+    import hashlib
+    import secrets as _secrets
+
+    salt = bytes.fromhex(salt_hex) if salt_hex else _secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000)
+    return f"{salt.hex()}:{digest.hex()}"
+
+
+def _verify_master_secret(secret: str, stored: str) -> bool:
+    import hashlib
+    import hmac
+
+    if ":" not in stored:
+        return False
+    salt_hex, digest_hex = stored.split(":", 1)
+    try:
+        salt = bytes.fromhex(salt_hex)
+    except ValueError:
+        return False
+    expected = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000).hex()
+    return hmac.compare_digest(expected, digest_hex)
+
+
+def get_app_setting(key: str, default: str = "") -> str:
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row and row["value"] is not None else default
+
+
+def set_app_setting(key: str, value: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+
+
+def verify_db_manager_master_password(password: str) -> bool:
+    stored = get_app_setting("db_manager_master_hash", "").strip()
+    if not stored:
+        stored = _hash_master_secret("CliniView@786")
+        set_app_setting("db_manager_master_hash", stored)
+    return _verify_master_secret(password, stored)
+
+
+def set_db_manager_master_password(new_password: str) -> None:
+    if len(new_password) < 6:
+        raise ValueError("Master password must be at least 6 characters.")
+    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password)).rowcount > 0
 
 
 def set_user_tutorial_skipped(user_id: int, skipped: bool) -> None:
@@ -1138,7 +1346,111 @@ def switch_database(db_id: str) -> Path:
         raise FileNotFoundError("Selected database not found.")
     set_active_db_path(target)
     init_db()
-    return target.rowcount > 0
+    return target
+
+
+def list_auth_logs_paginated(page: int = 1, page_size: int = 20) -> dict[str, Any]:
+    safe_page = max(1, int(page))
+    safe_size = max(1, min(200, int(page_size)))
+    offset = (safe_page - 1) * safe_size
+    with get_conn() as conn:
+        total_row = conn.execute("SELECT COUNT(*) AS cnt FROM auth_logs").fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        rows = conn.execute(
+            "SELECT * FROM auth_logs ORDER BY id DESC LIMIT ? OFFSET ?",
+            (safe_size, offset),
+        ).fetchall()
+    total_pages = max(1, (total + safe_size - 1) // safe_size)
+    return {
+        "items": [dict(r) for r in rows],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+    }
+
+
+def backup_database_by_id_bytes(db_id: str) -> tuple[str, bytes]:
+    import tempfile
+
+    if db_id == "__default__" or not db_id:
+        src_path = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        src_path = (DATABASES_DIR / safe_name).resolve()
+    if not src_path.exists() or not src_path.is_file():
+        raise FileNotFoundError("Selected database not found.")
+
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def _hash_master_secret(secret: str, salt_hex: str | None = None) -> str:
+    import hashlib
+    import secrets as _secrets
+
+    salt = bytes.fromhex(salt_hex) if salt_hex else _secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000)
+    return f"{salt.hex()}:{digest.hex()}"
+
+
+def _verify_master_secret(secret: str, stored: str) -> bool:
+    import hashlib
+    import hmac
+
+    if ":" not in stored:
+        return False
+    salt_hex, digest_hex = stored.split(":", 1)
+    try:
+        salt = bytes.fromhex(salt_hex)
+    except ValueError:
+        return False
+    expected = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000).hex()
+    return hmac.compare_digest(expected, digest_hex)
+
+
+def get_app_setting(key: str, default: str = "") -> str:
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row and row["value"] is not None else default
+
+
+def set_app_setting(key: str, value: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+
+
+def verify_db_manager_master_password(password: str) -> bool:
+    stored = get_app_setting("db_manager_master_hash", "").strip()
+    if not stored:
+        stored = _hash_master_secret("CliniView@786")
+        set_app_setting("db_manager_master_hash", stored)
+    return _verify_master_secret(password, stored)
+
+
+def set_db_manager_master_password(new_password: str) -> None:
+    if len(new_password) < 6:
+        raise ValueError("Master password must be at least 6 characters.")
+    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password)).rowcount > 0
 
 
 # --- Messaging & Report Delivery Config (Email, Telegram, WhatsApp) ---
@@ -1281,3 +1593,107 @@ def switch_database(db_id: str) -> Path:
     set_active_db_path(target)
     init_db()
     return target
+
+
+def list_auth_logs_paginated(page: int = 1, page_size: int = 20) -> dict[str, Any]:
+    safe_page = max(1, int(page))
+    safe_size = max(1, min(200, int(page_size)))
+    offset = (safe_page - 1) * safe_size
+    with get_conn() as conn:
+        total_row = conn.execute("SELECT COUNT(*) AS cnt FROM auth_logs").fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        rows = conn.execute(
+            "SELECT * FROM auth_logs ORDER BY id DESC LIMIT ? OFFSET ?",
+            (safe_size, offset),
+        ).fetchall()
+    total_pages = max(1, (total + safe_size - 1) // safe_size)
+    return {
+        "items": [dict(r) for r in rows],
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+    }
+
+
+def backup_database_by_id_bytes(db_id: str) -> tuple[str, bytes]:
+    import tempfile
+
+    if db_id == "__default__" or not db_id:
+        src_path = DB_FILE_PATH.resolve()
+    else:
+        safe_name = Path(db_id).name
+        src_path = (DATABASES_DIR / safe_name).resolve()
+    if not src_path.exists() or not src_path.is_file():
+        raise FileNotFoundError("Selected database not found.")
+
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        dst_conn.close()
+        src_conn.close()
+        data = tmp_path.read_bytes()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{src_path.stem}_backup_{stamp}.db", data
+
+
+def _hash_master_secret(secret: str, salt_hex: str | None = None) -> str:
+    import hashlib
+    import secrets as _secrets
+
+    salt = bytes.fromhex(salt_hex) if salt_hex else _secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000)
+    return f"{salt.hex()}:{digest.hex()}"
+
+
+def _verify_master_secret(secret: str, stored: str) -> bool:
+    import hashlib
+    import hmac
+
+    if ":" not in stored:
+        return False
+    salt_hex, digest_hex = stored.split(":", 1)
+    try:
+        salt = bytes.fromhex(salt_hex)
+    except ValueError:
+        return False
+    expected = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000).hex()
+    return hmac.compare_digest(expected, digest_hex)
+
+
+def get_app_setting(key: str, default: str = "") -> str:
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row and row["value"] is not None else default
+
+
+def set_app_setting(key: str, value: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+
+
+def verify_db_manager_master_password(password: str) -> bool:
+    stored = get_app_setting("db_manager_master_hash", "").strip()
+    if not stored:
+        stored = _hash_master_secret("CliniView@786")
+        set_app_setting("db_manager_master_hash", stored)
+    return _verify_master_secret(password, stored)
+
+
+def set_db_manager_master_password(new_password: str) -> None:
+    if len(new_password) < 6:
+        raise ValueError("Master password must be at least 6 characters.")
+    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password))

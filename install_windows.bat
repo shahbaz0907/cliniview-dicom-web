@@ -139,7 +139,7 @@ netsh advfirewall firewall delete rule name="CliniView Web UI 8080" >nul 2>&1
 netsh advfirewall firewall add rule name="CliniView Web UI 8080" dir=in action=allow protocol=TCP localport=8080 >nul
 echo       Firewall rules added for TCP ports 104 and 8080.
 
-powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\CliniView DICOM Web.lnk'); $s.TargetPath = '%~dp0start_server.bat'; $s.WorkingDirectory = '%~dp0'; $s.Save()" >nul 2>&1
+powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\CliniView DICOM Web.lnk'); $exe = '%~dp0CliniView_DICOM_Web.exe'; if (Test-Path $exe) { $s.TargetPath = $exe } else { $s.TargetPath = '%~dp0start_server.bat' }; $s.WorkingDirectory = '%~dp0'; $cIco = '%~dp0data\custom_shortcut.ico'; $dIco = '%~dp0static\app_icon.ico'; if (Test-Path $cIco) { $s.IconLocation = $cIco + ',0' } elseif (Test-Path $dIco) { $s.IconLocation = $dIco + ',0' }; $s.Save()" >nul 2>&1
 echo       Desktop shortcut created: CliniView DICOM Web.lnk
 
 echo.

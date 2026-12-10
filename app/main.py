@@ -156,6 +156,7 @@ class MachineFetchPayload(BaseModel):
 class LoginPayload(BaseModel):
     username: str
     password: str
+    db_id: str | None = None
 
 
 class UserCreatePayload(BaseModel):
@@ -185,6 +186,11 @@ def get_branding():
     return db.get_branding()
 
 
+@app.get("/api/databases")
+def get_login_databases():
+    return {"databases": db.list_available_databases()}
+
+
 class TutorialPayload(BaseModel):
     skipped: bool = True
 
@@ -201,6 +207,12 @@ def update_tutorial_preference(
 @app.post("/api/auth/login")
 def login(payload: LoginPayload, request: Request):
     ip = request.client.host if request.client else ""
+    if payload.db_id:
+        try:
+            db.switch_database(payload.db_id)
+            auth.ensure_default_admin()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
     username = payload.username.strip()
     user = db.get_user_by_username(username)
     if not user or not user.get("is_active") or not auth.verify_password(
@@ -310,10 +322,15 @@ def admin_delete_user(
 
 @app.get("/api/admin/auth-logs")
 def admin_auth_logs(
-    limit: int = 200,
+    page: int = 1,
+    page_size: int = 20,
+    limit: int | None = None,
     user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True)),
 ):
-    return {"logs": db.list_auth_logs(limit)}
+    if limit is not None and page == 1 and page_size == 20:
+        page_size = max(1, min(200, int(limit)))
+    result = db.list_auth_logs_paginated(page=page, page_size=page_size)
+    return {"logs": result["items"], **result}
 
 
 class OdooKeyCreatePayload(BaseModel):
@@ -349,6 +366,62 @@ def admin_delete_odoo_key(
     return {"ok": True}
 
 
+def _sync_desktop_shortcut_icon(logo_bytes: bytes | None, clear_logo: bool = False) -> None:
+    import io
+    import os
+    import subprocess
+    from PIL import Image
+    from app.config import DATA_DIR, STATIC_DIR
+
+    custom_ico = DATA_DIR / "custom_shortcut.ico"
+    default_ico = STATIC_DIR / "app_icon.ico"
+    target_ico = default_ico
+
+    try:
+        if clear_logo:
+            if custom_ico.exists():
+                custom_ico.unlink(missing_ok=True)
+            target_ico = default_ico
+        elif logo_bytes:
+            im = Image.open(io.BytesIO(logo_bytes)).convert("RGBA")
+            im.thumbnail((240, 240), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+            x = (256 - im.width) // 2
+            y = (256 - im.height) // 2
+            canvas.paste(im, (x, y), im)
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            canvas.save(
+                str(custom_ico),
+                format="ICO",
+                sizes=[(256, 256), (128, 128), (64, 64), (32, 32), (16, 16)],
+            )
+            target_ico = custom_ico
+        else:
+            return
+
+        if os.name == "nt" and target_ico.exists():
+            ico_str = str(target_ico.resolve()).replace("'", "''")
+            ps_script = (
+                "$desktop = [Environment]::GetFolderPath('Desktop');"
+                "$ws = New-Object -ComObject WScript.Shell;"
+                "foreach ($name in @('CliniView DICOM Web.lnk', 'CliniView_DICOM_Web.lnk')) {"
+                "  $lnk = Join-Path $desktop $name;"
+                "  if (Test-Path $lnk) {"
+                "    $sc = $ws.CreateShortcut($lnk);"
+                f"    $sc.IconLocation = '{ico_str},0';"
+                "    $sc.Save();"
+                "  }"
+                "}"
+            )
+            subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+                capture_output=True,
+                timeout=8,
+            )
+    except Exception:
+        pass
+
+
 @app.post("/api/admin/branding")
 async def admin_update_branding(
     company_name: str = Form("Medical Imaging Center"),
@@ -357,6 +430,7 @@ async def admin_update_branding(
     user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="write", admin_only=True)),
 ):
     logo_data_url: str | None = None
+    raw_logo_bytes: bytes | None = None
     if clear_logo:
         logo_data_url = ""
     elif logo_file is not None and logo_file.filename:
@@ -366,10 +440,12 @@ async def admin_update_branding(
         ctype = logo_file.content_type or "image/png"
         if not ctype.startswith("image/"):
             raise HTTPException(status_code=400, detail="Invalid image file")
+        raw_logo_bytes = raw
         b64 = base64.b64encode(raw).decode("ascii")
         logo_data_url = f"data:{ctype};base64,{b64}"
 
     branding = db.save_branding(company_name=company_name, company_logo=logo_data_url)
+    _sync_desktop_shortcut_icon(raw_logo_bytes, clear_logo=clear_logo)
     db.add_auth_log(user["username"], "BRANDING_UPDATED", "", f"Updated company branding: '{branding['company_name']}'")
     return {"ok": True, "branding": branding}
 
@@ -1232,6 +1308,111 @@ async def websocket_endpoint(ws: WebSocket):
             await ws.receive_text()
     except WebSocketDisconnect:
         ws_manager.disconnect(ws)
+
+
+# --- /db_manager Master-Password Protected Portal ---
+
+import secrets as _dbm_secrets
+from fastapi.responses import FileResponse
+
+_DB_MANAGER_TOKENS: dict[str, float] = {}
+_DB_MANAGER_COOKIE = "cliniview_dbm_token"
+
+
+def _require_db_manager_auth(request: Request) -> None:
+    import time
+    token = request.cookies.get(_DB_MANAGER_COOKIE) or request.headers.get("X-DB-Manager-Token", "")
+    exp = _DB_MANAGER_TOKENS.get(token)
+    if not exp or exp < time.time():
+        _DB_MANAGER_TOKENS.pop(token, None)
+        raise HTTPException(status_code=401, detail="Master password authentication required")
+
+
+class DBManagerAuthPayload(BaseModel):
+    master_password: str
+
+
+class DBManagerPasswordPayload(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.get("/db_manager")
+def db_manager_page():
+    return FileResponse(str(STATIC_DIR / "db_manager.html"))
+
+
+@app.post("/api/db-manager/auth")
+def db_manager_auth(payload: DBManagerAuthPayload, request: Request):
+    import time
+    ip = request.client.host if request.client else ""
+    if not db.verify_db_manager_master_password(payload.master_password):
+        db.add_auth_log("db_manager", "DBM_AUTH_FAILED", ip, "Invalid master password attempt on /db_manager")
+        raise HTTPException(status_code=401, detail="Invalid master password")
+    token = _dbm_secrets.token_urlsafe(32)
+    _DB_MANAGER_TOKENS[token] = time.time() + 1800  # 30 min session
+    db.add_auth_log("db_manager", "DBM_AUTH_SUCCESS", ip, "Authenticated on /db_manager")
+    resp = JSONResponse({"ok": True, "token": token})
+    resp.set_cookie(key=_DB_MANAGER_COOKIE, value=token, httponly=True, samesite="lax", max_age=1800)
+    return resp
+
+
+@app.post("/api/db-manager/logout")
+def db_manager_logout(request: Request):
+    token = request.cookies.get(_DB_MANAGER_COOKIE) or request.headers.get("X-DB-Manager-Token", "")
+    _DB_MANAGER_TOKENS.pop(token, None)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(_DB_MANAGER_COOKIE)
+    return resp
+
+
+@app.get("/api/db-manager/list")
+def db_manager_list(request: Request):
+    _require_db_manager_auth(request)
+    return {"databases": db.list_available_databases()}
+
+
+@app.get("/api/db-manager/backup/{db_id}")
+def db_manager_backup(db_id: str, request: Request):
+    _require_db_manager_auth(request)
+    try:
+        filename, data = db.backup_database_by_id_bytes(db_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    ip = request.client.host if request.client else ""
+    db.add_auth_log("db_manager", "DBM_BACKUP", ip, f"Downloaded backup '{filename}' via /db_manager")
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/db-manager/import")
+async def db_manager_import(request: Request, file: UploadFile = File(...)):
+    _require_db_manager_auth(request)
+    raw = await file.read()
+    try:
+        info = db.import_database_bytes(file.filename or "imported.db", raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    ip = request.client.host if request.client else ""
+    db.add_auth_log("db_manager", "DBM_IMPORT", ip, f"Imported non-overlapping DB '{info['name']}' via /db_manager")
+    return {"ok": True, "database": info}
+
+
+@app.post("/api/db-manager/password")
+def db_manager_change_password(payload: DBManagerPasswordPayload, request: Request):
+    _require_db_manager_auth(request)
+    if not db.verify_db_manager_master_password(payload.current_password):
+        raise HTTPException(status_code=401, detail="Current master password is incorrect")
+    try:
+        db.set_db_manager_master_password(payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    ip = request.client.host if request.client else ""
+    db.add_auth_log("db_manager", "DBM_PASSWORD_CHANGED", ip, "Updated /db_manager master password")
+    return {"ok": True}
 
 
 app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

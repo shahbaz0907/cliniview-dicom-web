@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CliniView DICOM Web — Database Manager (/db_manager)</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    body {
+      background: radial-gradient(circle at 20% 20%, #0f2744 0%, #070e1a 70%);
+      min-height: 100vh;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 36px 16px;
+      color: #e2e8f0;
+    }
+    .dbm-wrap { width: 100%; max-width: 960px; }
+    .dbm-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .dbm-card {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: 14px;
+      padding: 22px;
+      margin-bottom: 18px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    .dbm-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+    .dbm-msg { margin-top: 10px; font-size: 13px; }
+    .dbm-err { color: #f87171; }
+    .dbm-ok { color: #34d399; }
+  </style>
+</head>
+<body>
+  <div class="dbm-wrap">
+    <div class="dbm-header">
+      <div>
+        <h1 style="margin:0;font-size:22px;">CliniView Database Manager</h1>
+        <p class="muted" style="margin:4px 0 0;">Protected Backup, Download &amp; Non-Overlapping Import Console (<code>/db_manager</code>)</p>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;">
+        <a href="/" class="btn btn-secondary btn-sm">Back to Workstation</a>
+        <button id="btn-dbm-logout" class="btn btn-danger btn-sm hidden">Lock / Sign Out</button>
+      </div>
+    </div>
+
+    <!-- Master Password Gate -->
+    <div id="dbm-auth-card" class="dbm-card" style="max-width:440px;margin:40px auto;">
+      <h2 style="margin-top:0;font-size:18px;">Master Password Required</h2>
+      <p class="muted" style="font-size:13px;">Enter the Database Manager master password to list, download, or import databases.</p>
+      <form id="dbm-auth-form" class="meta-form">
+        <label>Master Password
+          <input type="password" id="dbm-master-pw" required autocomplete="current-password" placeholder="Enter master password" />
+        </label>
+        <div id="dbm-auth-err" class="dbm-msg dbm-err hidden"></div>
+        <button type="submit" class="btn btn-primary full-width" style="margin-top:10px;">Unlock Database Manager</button>
+      </form>
+    </div>
+
+    <!-- Unlocked Console -->
+    <div id="dbm-console" class="hidden">
+      <div class="dbm-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h2 style="margin:0;font-size:17px;">Available Databases</h2>
+          <button id="btn-dbm-refresh" class="btn btn-secondary btn-sm">Refresh List</button>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Database File</th>
+              <th>Size</th>
+              <th>Last Modified (UTC)</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="dbm-list-tbody"></tbody>
+        </table>
+        <div id="dbm-list-msg" class="dbm-msg"></div>
+      </div>
+
+      <div class="dbm-grid">
+        <div class="dbm-card">
+          <h2 style="margin-top:0;font-size:17px;">Import Backup Database (.db)</h2>
+          <p class="muted" style="font-size:13px;">Imported files are stored side-by-side without overwriting or overlapping any existing database.</p>
+          <form id="dbm-import-form" class="meta-form">
+            <label>Select SQLite Backup File (.db)
+              <input type="file" id="dbm-import-file" accept=".db,.sqlite,.sqlite3" required />
+            </label>
+            <button type="submit" class="btn btn-primary" style="margin-top:8px;">Import Non-Overlapping DB</button>
+            <div id="dbm-import-msg" class="dbm-msg"></div>
+          </form>
+        </div>
+
+        <div class="dbm-card">
+          <h2 style="margin-top:0;font-size:17px;">Change Master Password</h2>
+          <p class="muted" style="font-size:13px;">Update the master password used to protect <code>/db_manager</code>.</p>
+          <form id="dbm-pw-form" class="meta-form">
+            <label>Current Master Password
+              <input type="password" id="dbm-cur-pw" required />
+            </label>
+            <label>New Master Password (min 6 chars)
+              <input type="password" id="dbm-new-pw" required minlength="6" />
+            </label>
+            <button type="submit" class="btn btn-secondary" style="margin-top:8px;">Update Master Password</button>
+            <div id="dbm-pw-msg" class="dbm-msg"></div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+
+    function showConsole(unlocked) {
+      $("#dbm-auth-card").classList.toggle("hidden", unlocked);
+      $("#dbm-console").classList.toggle("hidden", !unlocked);
+      $("#btn-dbm-logout").classList.toggle("hidden", !unlocked);
+    }
+
+    async function loadDBList() {
+      const res = await fetch("/api/db-manager/list");
+      if (res.status === 401) {
+        showConsole(false);
+        return false;
+      }
+      const data = await res.json();
+      const tbody = $("#dbm-list-tbody");
+      tbody.innerHTML = "";
+      (data.databases || []).forEach((d) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${d.name}</strong></td>
+          <td>${d.size_kb} KB</td>
+          <td>${d.modified_at}</td>
+          <td><span class="badge ${d.is_active ? "badge-ok" : ""}">${d.is_active ? "Active" : "Available"}</span></td>
+          <td><a href="/api/db-manager/backup/${encodeURIComponent(d.id)}" class="btn btn-primary btn-sm">Download Backup</a></td>
+        `;
+        tbody.appendChild(tr);
+      });
+      showConsole(true);
+      return true;
+    }
+
+    $("#dbm-auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $("#dbm-auth-err");
+      err.classList.add("hidden");
+      const res = await fetch("/api/db-manager/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ master_password: $("#dbm-master-pw").value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        err.textContent = data.detail || "Authentication failed";
+        err.classList.remove("hidden");
+        return;
+      }
+      $("#dbm-master-pw").value = "";
+      await loadDBList();
+    });
+
+    $("#btn-dbm-logout").addEventListener("click", async () => {
+      await fetch("/api/db-manager/logout", { method: "POST" });
+      showConsole(false);
+    });
+
+    $("#btn-dbm-refresh").addEventListener("click", loadDBList);
+
+    $("#dbm-import-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = $("#dbm-import-msg");
+      const file = $("#dbm-import-file").files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/db-manager/import", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.className = "dbm-msg dbm-err";
+        msg.textContent = data.detail || "Import failed";
+        return;
+      }
+      msg.className = "dbm-msg dbm-ok";
+      msg.textContent = `Imported as '${data.database.name}' (${data.database.size_kb} KB).`;
+      $("#dbm-import-file").value = "";
+      loadDBList();
+    });
+
+    $("#dbm-pw-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = $("#dbm-pw-msg");
+      const res = await fetch("/api/db-manager/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: $("#dbm-cur-pw").value,
+          new_password: $("#dbm-new-pw").value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.className = "dbm-msg dbm-err";
+        msg.textContent = data.detail || "Update failed";
+        return;
+      }
+      msg.className = "dbm-msg dbm-ok";
+      msg.textContent = "Master password updated successfully.";
+      $("#dbm-cur-pw").value = "";
+      $("#dbm-new-pw").value = "";
+    });
+
+    loadDBList();
+  </script>
+</body>
+</html>
