@@ -21,21 +21,22 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - name: Setup Gradle & Build Debug APK
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Accept Android SDK Licenses & Build APK
         working-directory: mobile_android
         run: |
-          sudo apt-get update && sudo apt-get install -y gradle
-          gradle assembleDebug --no-daemon || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          gradle assembleDebug --no-daemon
           mkdir -p ../dist_mobile
-          APK=$(find . -name "*.apk" | head -n 1)
-          if [ -n "$APK" ]; then cp "$APK" ../dist_mobile/CliniView-Android.apk; fi
+          APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          test -n "$APK"
+          cp "$APK" ../dist_mobile/CliniView-Android.apk
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: CliniView-Android-APK
           path: dist_mobile/CliniView-Android.apk
-          if-no-files-found: warn
 
   build-ios:
     runs-on: macos-latest
