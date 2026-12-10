@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CliniView DICOM Web — Report Preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+      background: #0d1217; color: #e6edf3; height: 100vh;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .bar {
+      height: 54px; background: #101720; border-bottom: 1px solid #2a3644;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 18px; gap: 12px; flex-shrink: 0;
+    }
+    .title { font-weight: 700; font-size: 15px; color: #58d5ff; }
+    .actions { display: flex; gap: 10px; align-items: center; }
+    .btn {
+      border: none; border-radius: 6px; padding: 8px 14px;
+      font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn-primary { background: #00a8e8; color: #fff; }
+    .btn-primary:hover { background: #25bef7; }
+    .btn-secondary { background: #1c2530; color: #e6edf3; border: 1px solid #2a3644; }
+    .btn-secondary:hover { background: #263241; }
+    .frame-wrap { flex: 1; position: relative; background: #222a33; }
+    iframe { width: 100%; height: 100%; border: none; display: block; }
+    .loading {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 15px; color: #8b9bb0;
+    }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <div class="title" id="doc-title">Diagnostic Report Preview</div>
+    <div class="actions">
+      <button class="btn btn-primary" id="btn-print">🖨️ Print</button>
+      <a class="btn btn-secondary" id="btn-download" download="Report.pdf">⬇ Download PDF</a>
+      <button class="btn btn-secondary" onclick="window.close()">✖ Close</button>
+    </div>
+  </header>
+  <div class="frame-wrap">
+    <div class="loading" id="loading-msg">Loading PDF preview...</div>
+    <iframe id="pdf-frame" title="PDF Preview"></iframe>
+  </div>
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const pdfUrl = qs.get("url") || "";
+    const title = qs.get("title") || "Diagnostic Report Preview";
+    const filename = qs.get("filename") || "Report.pdf";
+    document.getElementById("doc-title").textContent = title;
+    document.getElementById("btn-download").download = filename;
+
+    (async () => {
+      if (!pdfUrl) {
+        document.getElementById("loading-msg").textContent = "No PDF URL specified.";
+        return;
+      }
+      try {
+        const res = await fetch(pdfUrl, { credentials: "same-origin" });
+        if (!res.ok) throw new Error(`Failed to load PDF (HTTP ${res.status})`);
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+        const frame = document.getElementById("pdf-frame");
+        frame.src = blobUrl + "#toolbar=1&navpanes=0";
+        document.getElementById("btn-download").href = blobUrl;
+        document.getElementById("loading-msg").style.display = "none";
+        document.getElementById("btn-print").addEventListener("click", () => {
+          frame.contentWindow?.focus();
+          frame.contentWindow?.print();
+        });
+      } catch (err) {
+        document.getElementById("loading-msg").textContent = err.message;
+      }
+    })();
+  </script>
+</body>
+</html>

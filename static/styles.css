@@ -48,18 +48,18 @@ body {
 .brand-title { font-weight: 700; font-size: 16px; }
 .brand-sub { font-size: 12px; color: var(--muted); }
 
-.step-nav { display: flex; align-items: center; gap: 4px; }
+.step-nav { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .nav-step {
   background: transparent; border: none; color: var(--muted);
-  display: flex; align-items: center; gap: 7px; padding: 8px 14px;
-  border-radius: 20px; cursor: pointer; font-size: 14px; font-weight: 600;
-  transition: all 0.15s;
+  display: flex; align-items: center; gap: 6px; padding: 7px 11px;
+  border-radius: 20px; cursor: pointer; font-size: 13.5px; font-weight: 600;
+  white-space: nowrap; flex-shrink: 0; transition: all 0.15s;
 }
 .nav-step:hover { color: var(--text); background: var(--surface-2); }
 .nav-step.active { background: var(--accent); color: #fff; }
-.step-line { width: 22px; height: 1px; background: var(--border); }
+.step-line { width: 14px; height: 1px; background: var(--border); flex-shrink: 0; }
 
-.topbar-right { display: flex; align-items: center; gap: 10px; }
+.topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .status-pill {
   padding: 5px 12px; border-radius: 16px; font-size: 12px; font-weight: 600;
   border: 1px solid var(--border); background: var(--surface);
@@ -477,5 +477,63 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; color: #58d5
 .subgroup-hdr-row td {
   background: #141d26 !important; color: #9ec5e6; font-weight: 600; font-size: 13px;
   padding: 6px 12px 6px 26px; border-bottom: 1px solid var(--border);
+}
+
+/* Header User Dropdown Menu */
+.user-menu-wrap { position: relative; }
+.user-menu-btn {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 18px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.user-menu-btn:hover { border-color: var(--accent); }
+.user-menu-dropdown {
+  position: absolute; right: 0; top: calc(100% + 6px); min-width: 190px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); z-index: 9999; overflow: hidden;
+}
+.user-menu-hdr {
+  padding: 10px 14px; font-size: 12px; color: var(--muted);
+  border-bottom: 1px solid var(--border); background: var(--surface-2);
+}
+.user-menu-item {
+  width: 100%; text-align: left; background: transparent; border: none;
+  color: var(--text); padding: 10px 14px; font-size: 13.5px; font-weight: 600;
+  cursor: pointer; display: flex; align-items: center; gap: 8px;
+}
+.user-menu-item:hover { background: var(--surface-2); }
+.user-menu-item.danger { color: #ff7b72; }
+
+/* Movable Rich-Text Notes Editor Popup */
+.floating-editor-modal {
+  position: fixed; top: 90px; left: 50%; transform: translateX(-50%);
+  width: 680px; max-width: 94vw; height: 460px; max-height: 82vh;
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75); z-index: 11500;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.floating-editor-hdr {
+  padding: 10px 14px; background: #0f1822; border-bottom: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center;
+  font-weight: 700; font-size: 13.5px; color: #58d5ff; cursor: move; user-select: none;
+}
+.rich-toolbar {
+  padding: 8px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+.rich-toolbar select { padding: 4px 6px; font-size: 12.5px; }
+.rte-color-lbl {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 13px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px;
+  padding: 3px 6px; cursor: pointer;
+}
+.rte-color-lbl input[type="color"] { width: 22px; height: 20px; border: none; background: none; padding: 0; cursor: pointer; }
+.rte-area {
+  flex: 1; padding: 14px; overflow-y: auto; background: #0c1116; color: var(--text);
+  font-size: 15px; line-height: 1.55; outline: none;
+}
+.floating-editor-ftr {
+  padding: 10px 14px; background: var(--surface-2); border-top: 1px solid var(--border);
+  display: flex; justify-content: flex-end; gap: 8px;
 }
 

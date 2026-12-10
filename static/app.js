@@ -354,15 +354,24 @@ function _buildStudyRow(s) {
     <td>${s.image_count || 0} ${s.cine_count ? `(${s.cine_count} cine)` : ""}</td>
     <td>${s.calling_ae_title || "-"} <span class="muted">${s.source_ip || ""}</span></td>
     <td style="display:flex;gap:6px;">
-      <a class="btn btn-secondary btn-sm btn-pdf-row" href="/api/studies/${encodeURIComponent(s.study_instance_uid)}/report.pdf" target="_blank">PDF</a>
+      <button type="button" class="btn btn-secondary btn-sm btn-pdf-row">PDF</button>
       ${hasRight("delete") ? '<button class="btn btn-danger btn-sm btn-del">Del</button>' : ""}
     </td>
   `;
   if (hasScreen("viewer")) {
     tr.addEventListener("click", () => openStudy(s.study_instance_uid, true));
   }
-  const pdfLink = tr.querySelector(".btn-pdf-row");
-  if (pdfLink) pdfLink.addEventListener("click", (e) => e.stopPropagation());
+  const pdfBtn = tr.querySelector(".btn-pdf-row");
+  if (pdfBtn) {
+    pdfBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openPdfPreview(
+        `/api/studies/${encodeURIComponent(s.study_instance_uid)}/report.pdf`,
+        `Radiology Report — ${s.patient_name || "Patient"}`,
+        `${(s.patient_name || "Patient").replace(/\s+/g, "_")}_Report.pdf`
+      );
+    });
+  }
   const delBtn = tr.querySelector(".btn-del");
   if (delBtn) {
     delBtn.addEventListener("click", async (e) => {
@@ -478,26 +487,20 @@ async function openStudy(studyUid, switchToViewer = true) {
     if (el.name && study[el.name] !== undefined) el.value = study[el.name] || "";
   }
 
-  // Show Diagnosis Master dropdown for CR / X-Ray modality patients
-  const mod = (study.modality || "").trim().toUpperCase();
-  const isCR = ["CR", "DX", "RG", "XR", "X-RAY"].includes(mod);
-  const masterWrap = $("#cr-master-wrap");
+  // Always load ALL active Diagnosis Master templates into dropdown above Doctor Findings
   const masterSel = $("#select-diagnosis-master");
-  if (masterWrap && masterSel) {
-    masterWrap.classList.toggle("hidden", !isCR);
-    if (isCR) {
-      try {
-        const mData = await api("/api/diagnosis-masters?modality_type=CR&active_only=true");
-        state.crMasters = mData.masters || [];
-        masterSel.innerHTML = `<option value="">-- Select Diagnosis Template --</option>`;
-        state.crMasters.forEach((m) => {
-          const opt = document.createElement("option");
-          opt.value = m.id;
-          opt.textContent = m.name;
-          masterSel.appendChild(opt);
-        });
-      } catch {}
-    }
+  if (masterSel) {
+    try {
+      const mData = await api("/api/diagnosis-masters?active_only=true");
+      state.crMasters = mData.masters || [];
+      masterSel.innerHTML = `<option value="">-- Select Diagnosis Template --</option>`;
+      state.crMasters.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = `${m.name} (${m.modality_type})`;
+        masterSel.appendChild(opt);
+      });
+    } catch {}
   }
 
   const strip = $("#filmstrip-list");
@@ -1068,9 +1071,19 @@ $("#btn-export-png").addEventListener("click", async () => {
   window.open(`/api/instances/${encodeURIComponent(state.currentInstance.sop_instance_uid)}/export.png?frame_index=${state.frameIndex}`, "_blank");
 });
 
+function openPdfPreview(pdfUrl, title, filename) {
+  const qs = new URLSearchParams({ url: pdfUrl, title, filename });
+  window.open(`/pdf-preview.html?${qs.toString()}`, "_blank");
+}
+
 $("#btn-export-pdf").addEventListener("click", () => {
   if (!state.currentStudy) return;
-  window.open(`/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/report.pdf`, "_blank");
+  const pname = (state.currentStudy.patient_name || "Patient").replace(/\^/g, " ").trim();
+  openPdfPreview(
+    `/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/report.pdf`,
+    `Radiology Report — ${pname}`,
+    `${pname.replace(/\s+/g, "_")}_Report.pdf`
+  );
 });
 
 $("#btn-picture-slides")?.addEventListener("click", () => {
@@ -1086,11 +1099,137 @@ $("#slides-form")?.addEventListener("submit", (e) => {
   const cols = Math.max(1, Math.min(4, Number($("#slides-cols").value || 2)));
   const rows = Math.max(1, Math.min(6, Number($("#slides-rows").value || 3)));
   $("#slides-modal").classList.add("hidden");
-  window.open(
+  const pname = (state.currentStudy.patient_name || "Patient").replace(/\^/g, " ").trim();
+  openPdfPreview(
     `/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/slides.pdf?cols=${cols}&rows=${rows}`,
-    "_blank"
+    `Picture Slides (${cols}×${rows}) — ${pname}`,
+    `${pname.replace(/\s+/g, "_")}_PictureSlides.pdf`
   );
 });
+
+// --- Send Report (Email / Telegram / WhatsApp) ---
+$("#btn-send-report")?.addEventListener("click", () => {
+  if (!state.currentStudy) return;
+  $("#send-report-status").classList.add("hidden");
+  $("#send-report-modal").classList.remove("hidden");
+});
+$("#btn-send-cancel")?.addEventListener("click", () => {
+  $("#send-report-modal").classList.add("hidden");
+});
+$("#send-report-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!state.currentStudy) return;
+  const statusBox = $("#send-report-status");
+  const btn = $("#btn-send-submit");
+  btn.disabled = true;
+  btn.textContent = "Sending...";
+  statusBox.classList.remove("hidden");
+  statusBox.style.borderColor = "var(--border)";
+  statusBox.style.color = "var(--text)";
+  statusBox.textContent = "Sending report...";
+  try {
+    const res = await api(`/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        channel: $("#send-channel").value,
+        recipient: $("#send-recipient").value.trim(),
+        message: $("#send-message").value.trim(),
+      }),
+    });
+    statusBox.style.borderColor = "#1f6f43";
+    statusBox.style.color = "#58e68d";
+    statusBox.textContent = res.message || "Sent!";
+    if (res.wa_url) window.open(res.wa_url, "_blank");
+  } catch (err) {
+    statusBox.style.borderColor = "#7d2c25";
+    statusBox.style.color = "#ff7b72";
+    statusBox.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Send Now";
+  }
+});
+
+// --- Movable Rich-Text Doctor Findings Editor ---
+$("#btn-expand-notes")?.addEventListener("click", () => {
+  const ta = $("#clinical-notes-textarea");
+  const rte = $("#rte-area");
+  if (rte && ta) {
+    rte.innerText = ta.value || "";
+  }
+  $("#notes-editor-modal").classList.remove("hidden");
+});
+$("#btn-notes-close-x")?.addEventListener("click", () => $("#notes-editor-modal").classList.add("hidden"));
+$("#btn-notes-cancel")?.addEventListener("click", () => $("#notes-editor-modal").classList.add("hidden"));
+$("#btn-notes-apply")?.addEventListener("click", () => {
+  const ta = $("#clinical-notes-textarea");
+  const rte = $("#rte-area");
+  if (ta && rte) ta.value = rte.innerText;
+  $("#notes-editor-modal").classList.add("hidden");
+  toast("Updated Doctor Findings. Click 'Save Patient Info & Notes' to save.");
+});
+
+$$(".rich-toolbar [data-cmd]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $("#rte-area").focus();
+    document.execCommand(btn.dataset.cmd, false, null);
+  });
+});
+$("#rte-font")?.addEventListener("change", (e) => {
+  $("#rte-area").focus();
+  document.execCommand("fontName", false, e.target.value);
+});
+$("#rte-size")?.addEventListener("change", (e) => {
+  $("#rte-area").focus();
+  document.execCommand("fontSize", false, e.target.value);
+});
+$("#rte-color")?.addEventListener("input", (e) => {
+  $("#rte-area").focus();
+  document.execCommand("foreColor", false, e.target.value);
+});
+$("#rte-weight")?.addEventListener("change", (e) => {
+  const w = e.target.value;
+  $("#rte-area").focus();
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+    const span = document.createElement("span");
+    span.style.fontWeight = w;
+    try {
+      const range = sel.getRangeAt(0);
+      span.appendChild(range.extractContents());
+      range.insertNode(span);
+    } catch {}
+  } else {
+    $("#rte-area").style.fontWeight = w;
+  }
+});
+
+// Make #notes-editor-modal draggable by its header
+(() => {
+  const modal = $("#notes-editor-modal");
+  const hdr = $("#notes-modal-header");
+  if (!modal || !hdr) return;
+  let dragging = false, startX = 0, startY = 0, origL = 0, origT = 0;
+  hdr.addEventListener("mousedown", (e) => {
+    if (e.target.closest("button")) return;
+    dragging = true;
+    const rect = modal.getBoundingClientRect();
+    modal.style.transform = "none";
+    modal.style.left = `${rect.left}px`;
+    modal.style.top = `${rect.top}px`;
+    origL = rect.left;
+    origT = rect.top;
+    startX = e.clientX;
+    startY = e.clientY;
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    modal.style.left = `${Math.max(0, origL + (e.clientX - startX))}px`;
+    modal.style.top = `${Math.max(0, origT + (e.clientY - startY))}px`;
+  });
+  window.addEventListener("mouseup", () => { dragging = false; });
+})();
 
 $("#select-diagnosis-master")?.addEventListener("change", (e) => {
   const id = Number(e.target.value);
@@ -1274,11 +1413,26 @@ function editUser(u) {
 async function loadAdminPanel() {
   if (!hasScreen("admin")) return;
   try {
-    const [uData, lData, kData] = await Promise.all([
+    const [uData, lData, kData, mData] = await Promise.all([
       api("/api/admin/users"),
       api("/api/admin/auth-logs?limit=200"),
       api("/api/admin/odoo-keys"),
+      api("/api/admin/messaging"),
     ]);
+    const mc = mData.config || {};
+    if ($("#msg-smtp-host")) {
+      $("#msg-smtp-host").value = mc.smtp_host || "";
+      $("#msg-smtp-port").value = mc.smtp_port || 587;
+      $("#msg-smtp-user").value = mc.smtp_user || "";
+      $("#msg-smtp-pass").value = mc.smtp_password || "";
+      $("#msg-smtp-from").value = mc.smtp_from || "";
+      $("#msg-smtp-tls").checked = mc.smtp_tls !== false;
+      $("#msg-tg-token").value = mc.telegram_bot_token || "";
+      $("#msg-tg-chat").value = mc.telegram_default_chat_id || "";
+      $("#msg-wa-provider").value = mc.whatsapp_provider || "wa_web_link";
+      $("#msg-wa-phone-id").value = mc.whatsapp_phone_number_id || "";
+      $("#msg-wa-token").value = mc.whatsapp_access_token || "";
+    }
     const tbody = $("#admin-users-tbody");
     tbody.innerHTML = "";
     (uData.users || []).forEach((u) => {
@@ -1350,6 +1504,32 @@ async function loadAdminPanel() {
     toast(err.message);
   }
 }
+
+$("#messaging-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/admin/messaging", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        smtp_host: $("#msg-smtp-host").value.trim(),
+        smtp_port: Number($("#msg-smtp-port").value || 587),
+        smtp_user: $("#msg-smtp-user").value.trim(),
+        smtp_password: $("#msg-smtp-pass").value,
+        smtp_from: $("#msg-smtp-from").value.trim(),
+        smtp_tls: $("#msg-smtp-tls").checked,
+        telegram_bot_token: $("#msg-tg-token").value.trim(),
+        telegram_default_chat_id: $("#msg-tg-chat").value.trim(),
+        whatsapp_provider: $("#msg-wa-provider").value,
+        whatsapp_phone_number_id: $("#msg-wa-phone-id").value.trim(),
+        whatsapp_access_token: $("#msg-wa-token").value.trim(),
+      }),
+    });
+    toast("Messaging settings saved.");
+  } catch (err) {
+    toast(err.message);
+  }
+});
 
 $("#btn-gen-odoo-key").addEventListener("click", async () => {
   const label = ($("#odoo-key-label").value || "Odoo Connector").trim();
@@ -1649,8 +1829,18 @@ $("#btn-welcome-skip").addEventListener("click", async () => {
 });
 
 // --- Auth Gatekeeper ---
+// --- Header User Dropdown Menu ---
+$("#user-menu-btn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#user-menu-dropdown").classList.toggle("hidden");
+});
+document.addEventListener("click", () => {
+  $("#user-menu-dropdown")?.classList.add("hidden");
+});
+
 function applyPermissions(user) {
   state.user = user;
+  if ($("#current-user-name")) $("#current-user-name").textContent = user.username;
   $("#current-user-pill").textContent = `${user.username}${user.is_admin ? " (Admin)" : ""}`;
 
   // Show/hide nav tabs by screen permission

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CliniView DICOM Web — Clinical PACS &amp; Viewer</title>
-  <link rel="stylesheet" href="/styles.css?v=20261209_2" />
+  <link rel="stylesheet" href="/styles.css?v=20261210_1" />
 </head>
 <body>
   <!-- LOGIN GATEKEEPER -->
@@ -104,15 +104,24 @@
     </nav>
 
     <div class="topbar-right">
-      <div id="scp-pill" class="status-pill offline">SCP: Checking...</div>
+      <div id="scp-pill" class="status-pill offline">SCP: ...</div>
       <label class="btn btn-secondary btn-sm upload-btn" id="btn-upload-wrap">
-        + Import .DCM
+        + .DCM
         <input type="file" id="dcm-upload-input" accept=".dcm,.dicom,application/dicom" multiple hidden />
       </label>
-      <button class="btn btn-secondary btn-sm" id="btn-start-tour" title="Start Guided Tutorial">? Tour</button>
-      <button class="notif-pill hidden" id="notif-pill" title="View newly received studies">🔔 0 New</button>
-      <div id="current-user-pill" class="status-pill">User: -</div>
-      <button class="btn btn-danger btn-sm" id="btn-logout">Logout</button>
+      <button class="notif-pill hidden" id="notif-pill" title="View newly received studies">🔔 0</button>
+      <div class="user-menu-wrap" id="user-menu-wrap">
+        <button type="button" class="user-menu-btn" id="user-menu-btn">
+          <span>👤</span>
+          <span id="current-user-name">User</span>
+          <span>▾</span>
+        </button>
+        <div class="user-menu-dropdown hidden" id="user-menu-dropdown">
+          <div class="user-menu-hdr" id="current-user-pill">Signed in</div>
+          <button type="button" class="user-menu-item" id="btn-start-tour">❓ Guided Tour</button>
+          <button type="button" class="user-menu-item danger" id="btn-logout">🚪 Logout</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -210,6 +219,7 @@
               <button class="btn btn-secondary btn-sm" id="btn-export-png">⬇ .PNG</button>
               <button class="btn btn-secondary btn-sm" id="btn-export-pdf">📄 PDF Report</button>
               <button class="btn btn-secondary btn-sm" id="btn-picture-slides">🖼️ Picture Slides</button>
+              <button class="btn btn-secondary btn-sm" id="btn-send-report">📤 Send Report</button>
             </div>
           </div>
 
@@ -256,14 +266,18 @@
               <label>Referring Physician <input type="text" name="referring_physician" /></label>
               <label>Performing Physician <input type="text" name="performing_physician" /></label>
               <label>Institution / Hospital Name <input type="text" name="institution_name" /></label>
-              <label id="cr-master-wrap" class="hidden">Diagnosis Master Format (CR / X-Ray)
+              <label id="cr-master-wrap">Diagnosis Master Template
                 <select id="select-diagnosis-master">
                   <option value="">-- Select Diagnosis Template --</option>
                 </select>
               </label>
-              <label>Doctor Findings / Clinical Notes
-                <textarea name="clinical_notes" rows="5" placeholder="Enter ultrasound findings, impressions, and recommendations..."></textarea>
-              </label>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <span style="font-size:12px;color:var(--muted);">Doctor Findings / Clinical Notes</span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-expand-notes" title="Open Movable Rich-Text Editor">⤢ Expand Editor</button>
+                </div>
+                <textarea name="clinical_notes" id="clinical-notes-textarea" rows="5" style="width:100%;" placeholder="Enter findings, impressions, and recommendations..."></textarea>
+              </div>
               <button type="submit" class="btn btn-primary full-width">Save Patient Info &amp; Notes</button>
             </form>
           </div>
@@ -478,6 +492,51 @@
       </div>
 
       <div class="card" style="margin-top: 16px;">
+        <h2 style="margin-top:0;">Messaging &amp; Report Delivery Credentials (Email / Telegram / WhatsApp)</h2>
+        <p class="muted" style="margin-bottom:12px;">Configure credentials so doctors can send PDF Reports directly to clients, doctors, or patients.</p>
+        <form id="messaging-form" class="meta-form">
+          <div class="network-grid">
+            <div class="perm-section">
+              <div class="perm-title">Email (SMTP)</div>
+              <div class="form-row-2">
+                <label>SMTP Host <input type="text" id="msg-smtp-host" placeholder="smtp.gmail.com" /></label>
+                <label>SMTP Port <input type="number" id="msg-smtp-port" value="587" /></label>
+              </div>
+              <div class="form-row-2">
+                <label>SMTP Username <input type="text" id="msg-smtp-user" placeholder="clinic@example.com" /></label>
+                <label>SMTP Password <input type="password" id="msg-smtp-pass" placeholder="App Password" /></label>
+              </div>
+              <div class="form-row-2">
+                <label>From Email <input type="text" id="msg-smtp-from" placeholder="clinic@example.com" /></label>
+                <label class="chk" style="margin-top:18px;"><input type="checkbox" id="msg-smtp-tls" checked /> Use STARTTLS</label>
+              </div>
+            </div>
+
+            <div class="perm-section">
+              <div class="perm-title">Telegram &amp; WhatsApp</div>
+              <div class="form-row-2">
+                <label>Telegram Bot Token <input type="password" id="msg-tg-token" placeholder="123456:ABC-DEF..." /></label>
+                <label>Default Telegram Chat ID <input type="text" id="msg-tg-chat" placeholder="-100123456789" /></label>
+              </div>
+              <label>WhatsApp Mode
+                <select id="msg-wa-provider">
+                  <option value="wa_web_link">WhatsApp Web / App Link (Free, Zero Setup)</option>
+                  <option value="meta_cloud">WhatsApp Cloud API (Meta Business)</option>
+                </select>
+              </label>
+              <div class="form-row-2">
+                <label>WhatsApp Phone Number ID <input type="text" id="msg-wa-phone-id" placeholder="Meta Phone Number ID" /></label>
+                <label>WhatsApp Access Token <input type="password" id="msg-wa-token" placeholder="Meta Permanent Token" /></label>
+              </div>
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="btn btn-primary">Save Messaging Settings</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card" style="margin-top: 16px;">
         <h2 style="margin-top:0;">Odoo API Connector Gateway (Odoo 12 – Latest • Read-Only &amp; Zoom-Only)</h2>
         <p class="muted">Generate an API Key so any Odoo version (12, 13, 14, 15, 16, 17, 18+) can open patient images in Read-Only Zoom-Only mode without edit or delete access.</p>
         <div class="search-row" style="margin: 10px 0;">
@@ -596,6 +655,75 @@
     </div>
   </div>
 
+  <!-- SEND REPORT MODAL (EMAIL / TELEGRAM / WHATSAPP) -->
+  <div id="send-report-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-badge">SEND REPORT</div>
+      <h2>Send PDF Report</h2>
+      <form id="send-report-form" class="meta-form">
+        <label>Delivery Channel
+          <select id="send-channel">
+            <option value="email">📧 Email (with PDF attachment)</option>
+            <option value="telegram">✈️ Telegram (with PDF document)</option>
+            <option value="whatsapp">💬 WhatsApp</option>
+          </select>
+        </label>
+        <label id="send-recipient-label">Recipient (Email / Chat ID / Phone with Country Code)
+          <input type="text" id="send-recipient" placeholder="e.g. doctor@clinic.com or 919876543210" />
+        </label>
+        <label>Message (Optional)
+          <textarea id="send-message" rows="3" placeholder="Please find attached the diagnostic report."></textarea>
+        </label>
+        <div id="send-report-status" class="result-box hidden"></div>
+        <div class="btn-row" style="justify-content:flex-end;margin-top:8px;">
+          <button type="button" class="btn btn-secondary" id="btn-send-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-send-submit">Send Now</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MOVABLE RICH-TEXT DOCTOR FINDINGS MODAL -->
+  <div id="notes-editor-modal" class="floating-editor-modal hidden">
+    <div class="floating-editor-hdr" id="notes-modal-header">
+      <span>📝 Doctor Findings / Clinical Notes Editor (Drag to Move)</span>
+      <button type="button" class="tour-x" id="btn-notes-close-x">&times;</button>
+    </div>
+    <div class="rich-toolbar">
+      <select id="rte-font" title="Font Family">
+        <option value="Calibri, sans-serif">Calibri</option>
+        <option value="Arial, sans-serif">Arial</option>
+        <option value="'Times New Roman', serif">Times New Roman</option>
+        <option value="Georgia, serif">Georgia</option>
+        <option value="Consolas, monospace">Consolas</option>
+      </select>
+      <select id="rte-size" title="Font Size">
+        <option value="2">Small (13px)</option>
+        <option value="3" selected>Normal (16px)</option>
+        <option value="4">Medium (18px)</option>
+        <option value="5">Large (24px)</option>
+      </select>
+      <select id="rte-weight" title="Font Weight">
+        <option value="400">Weight: Normal</option>
+        <option value="600">Weight: SemiBold</option>
+        <option value="700">Weight: Bold</option>
+      </select>
+      <button type="button" class="tool-btn" data-cmd="bold" title="Bold"><b>B</b></button>
+      <button type="button" class="tool-btn" data-cmd="italic" title="Italic"><i>I</i></button>
+      <button type="button" class="tool-btn" data-cmd="underline" title="Underline"><u>U</u></button>
+      <button type="button" class="tool-btn" data-cmd="insertUnorderedList" title="Bullet List">• List</button>
+      <label class="rte-color-lbl" title="Text Color">🎨
+        <input type="color" id="rte-color" value="#e6edf3" />
+      </label>
+      <button type="button" class="tool-btn" data-cmd="removeFormat" title="Clear Formatting">🧹 Clear</button>
+    </div>
+    <div id="rte-area" class="rte-area" contenteditable="true"></div>
+    <div class="floating-editor-ftr">
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-notes-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-notes-apply">Apply to Clinical Notes</button>
+    </div>
+  </div>
+
   <!-- WELCOME TUTORIAL POPUP -->
   <div id="tutorial-welcome-modal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -640,6 +768,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=20261209_2"></script>
+  <script src="/app.js?v=20261210_1"></script>
 </body>
 </html>

@@ -811,3 +811,53 @@ def delete_diagnosis_master(master_id: int) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM diagnosis_masters WHERE id = ?", (master_id,))
         return cur.rowcount > 0
+
+
+# --- Messaging & Report Delivery Config (Email, Telegram, WhatsApp) ---
+
+DEFAULT_MESSAGING_CONFIG: dict[str, Any] = {
+    "smtp_host": "",
+    "smtp_port": 587,
+    "smtp_user": "",
+    "smtp_password": "",
+    "smtp_from": "",
+    "smtp_tls": True,
+    "telegram_bot_token": "",
+    "telegram_default_chat_id": "",
+    "whatsapp_provider": "wa_web_link",
+    "whatsapp_phone_number_id": "",
+    "whatsapp_access_token": "",
+}
+
+
+def get_messaging_config() -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'messaging_config'"
+        ).fetchone()
+    cfg = dict(DEFAULT_MESSAGING_CONFIG)
+    if row:
+        try:
+            cfg.update(json.loads(row["value"]))
+        except Exception:
+            pass
+    return cfg
+
+
+def save_messaging_config(data: dict[str, Any]) -> dict[str, Any]:
+    cur = get_messaging_config()
+    for k in DEFAULT_MESSAGING_CONFIG:
+        if k in data and data[k] is not None:
+            # Keep existing secret if masked or empty password wasn't changed intentionally
+            if k in ("smtp_password", "whatsapp_access_token", "telegram_bot_token") and data[k] == "********":
+                continue
+            cur[k] = data[k]
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES ('messaging_config', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (json.dumps(cur),),
+        )
+    return cur

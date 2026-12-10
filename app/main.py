@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from app import auth
 from app import database as db
+from app import messaging
 from app.config import BASE_DIR, RuntimeConfig, load_runtime_config, save_runtime_config
 from app.dicom_engine import (
     DicomSCPManager,
@@ -371,6 +372,45 @@ async def admin_update_branding(
     branding = db.save_branding(company_name=company_name, company_logo=logo_data_url)
     db.add_auth_log(user["username"], "BRANDING_UPDATED", "", f"Updated company branding: '{branding['company_name']}'")
     return {"ok": True, "branding": branding}
+
+
+class MessagingConfigPayload(BaseModel):
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_tls: bool = True
+    telegram_bot_token: str = ""
+    telegram_default_chat_id: str = ""
+    whatsapp_provider: str = "wa_web_link"
+    whatsapp_phone_number_id: str = ""
+    whatsapp_access_token: str = ""
+
+
+@app.get("/api/admin/messaging")
+def admin_get_messaging(
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True)),
+):
+    cfg = dict(db.get_messaging_config())
+    for secret_key in ("smtp_password", "telegram_bot_token", "whatsapp_access_token"):
+        if cfg.get(secret_key):
+            cfg[secret_key] = "********"
+    return {"config": cfg}
+
+
+@app.post("/api/admin/messaging")
+def admin_save_messaging(
+    payload: MessagingConfigPayload,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", right="write", admin_only=True)),
+):
+    saved = db.save_messaging_config(payload.model_dump())
+    db.add_auth_log(user["username"], "MESSAGING_CONFIG_UPDATED", "", "Updated Email/Telegram/WhatsApp settings")
+    masked = dict(saved)
+    for secret_key in ("smtp_password", "telegram_bot_token", "whatsapp_access_token"):
+        if masked.get(secret_key):
+            masked[secret_key] = "********"
+    return {"ok": True, "config": masked}
 
 
 # --- Odoo Universal Read-Only & Zoom-Only Gateway (Odoo 12 - 18+) ---
@@ -785,6 +825,76 @@ def delete_diagnosis_master(
     if not db.delete_diagnosis_master(master_id):
         raise HTTPException(status_code=404, detail="Diagnosis master not found")
     return {"ok": True}
+
+
+class SendReportPayload(BaseModel):
+    channel: str  # email | telegram | whatsapp
+    recipient: str = ""
+    message: str = ""
+
+
+@app.post("/api/studies/{study_uid}/send")
+async def send_study_report(
+    study_uid: str,
+    payload: SendReportPayload,
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
+    study = db.get_study_detail(study_uid)
+    if not study:
+        raise HTTPException(status_code=404, detail="Study not found")
+    cfg = db.get_messaging_config()
+    pdf_bytes = export_study_pdf_bytes(study, study.get("instances", []))
+    safe_name = (study.get("patient_name") or "Patient").replace("^", "_").replace(" ", "_")
+    filename = f"{safe_name}_Report.pdf"
+    pname = (study.get("patient_name") or "Patient").replace("^", " ").strip()
+    default_msg = (
+        f"Radiology Report for {pname} (ID: {study.get('patient_id') or '-'}, "
+        f"Modality: {study.get('modality') or '-'}, Date: {study.get('study_date') or '-'})."
+    )
+    text_body = (payload.message or "").strip() or default_msg
+    ch = payload.channel.strip().lower()
+
+    try:
+        if ch == "email":
+            if not payload.recipient.strip():
+                raise ValueError("Recipient email address is required.")
+            res = await asyncio.to_thread(
+                messaging.send_report_email,
+                cfg,
+                payload.recipient,
+                f"Radiology Report: {pname}",
+                text_body,
+                pdf_bytes,
+                filename,
+            )
+        elif ch == "telegram":
+            res = await asyncio.to_thread(
+                messaging.send_report_telegram,
+                cfg,
+                payload.recipient,
+                text_body,
+                pdf_bytes,
+                filename,
+            )
+        elif ch == "whatsapp":
+            wa_text = f"{text_body}\n\n{study.get('clinical_notes') or ''}".strip()
+            res = await asyncio.to_thread(
+                messaging.send_report_whatsapp,
+                cfg,
+                payload.recipient,
+                wa_text,
+                pdf_bytes,
+                filename,
+            )
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported channel. Use email, telegram, or whatsapp.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Send failed: {exc}")
+
+    db.add_auth_log(user["username"], f"REPORT_SENT_{ch.upper()}", "", f"Sent report for {pname} to {payload.recipient or 'default'}")
+    return res
 
 
 @app.get("/api/instances/{sop_uid}/frame/{frame_index}")
