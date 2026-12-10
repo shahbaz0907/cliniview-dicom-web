@@ -7,7 +7,7 @@ A locally-installable Windows web application that acts as a **Universal DICOM R
 ## Repository Structure
 
 ```text
-ge_logiq_totus_dicom/
+cliniview_dicom/
 ├── app/
 │   ├── main.py              # FastAPI server, auth, RBAC, Odoo gateway & WebSocket (/ws)
 │   ├── auth.py              # PBKDF2-SHA256 password encryption, sessions, permissions & API keys
@@ -23,7 +23,9 @@ ge_logiq_totus_dicom/
 ├── odoo_connector/
 │   ├── ge_logiq_gateway_client.py  # Universal Odoo 12–18+ Python connector client
 │   └── README_ODOO.md              # Odoo integration instructions
-├── install_windows.bat      # Automated Windows installer (UAC, Python, PATH, venv, firewall, shortcut)
+├── CliniView_Installer.exe  # Windows Setup Wizard (.exe) with Desktop shortcut & firewall setup
+├── CliniView_DICOM_Web.exe  # Windows Launcher (.exe) that starts the server & opens browser
+├── install_windows.bat      # Batch fallback installer (UAC, Python, PATH, venv, firewall, shortcut)
 ├── start_server.bat         # Launcher (starts server & opens http://localhost:8080)
 ├── requirements.txt         # Python dependencies
 ├── .env.example             # Default environment configuration template

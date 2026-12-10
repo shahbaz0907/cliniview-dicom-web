@@ -371,9 +371,10 @@ def _sync_desktop_shortcut_icon(logo_bytes: bytes | None, clear_logo: bool = Fal
     import os
     import subprocess
     from PIL import Image
-    from app.config import DATA_DIR, STATIC_DIR
+    from app.config import BASE_DIR
 
-    custom_ico = DATA_DIR / "custom_shortcut.ico"
+    data_dir = BASE_DIR / "data"
+    custom_ico = data_dir / "custom_shortcut.ico"
     default_ico = STATIC_DIR / "app_icon.ico"
     target_ico = default_ico
 
@@ -389,7 +390,7 @@ def _sync_desktop_shortcut_icon(logo_bytes: bytes | None, clear_logo: bool = Fal
             x = (256 - im.width) // 2
             y = (256 - im.height) // 2
             canvas.paste(im, (x, y), im)
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            data_dir.mkdir(parents=True, exist_ok=True)
             canvas.save(
                 str(custom_ico),
                 format="ICO",
@@ -401,9 +402,22 @@ def _sync_desktop_shortcut_icon(logo_bytes: bytes | None, clear_logo: bool = Fal
 
         if os.name == "nt" and target_ico.exists():
             ico_str = str(target_ico.resolve()).replace("'", "''")
+            exe_path = str((BASE_DIR / "CliniView_DICOM_Web.exe").resolve()).replace("'", "''")
+            work_dir = str(BASE_DIR.resolve()).replace("'", "''")
             ps_script = (
                 "$desktop = [Environment]::GetFolderPath('Desktop');"
                 "$ws = New-Object -ComObject WScript.Shell;"
+                "$oldLnk = Join-Path $desktop 'GE LOGIQ Totus Web DICOM.lnk';"
+                "if (Test-Path $oldLnk) { Remove-Item $oldLnk -Force -ErrorAction SilentlyContinue };"
+                "$mainLnk = Join-Path $desktop 'CliniView DICOM Web.lnk';"
+                "if (-not (Test-Path $mainLnk) -and (Test-Path '" + exe_path + "')) {"
+                "  $sc = $ws.CreateShortcut($mainLnk);"
+                f"  $sc.TargetPath = '{exe_path}';"
+                f"  $sc.WorkingDirectory = '{work_dir}';"
+                "  $sc.Description = 'Launch CliniView DICOM Web Workstation';"
+                f"  $sc.IconLocation = '{ico_str},0';"
+                "  $sc.Save();"
+                "}"
                 "foreach ($name in @('CliniView DICOM Web.lnk', 'CliniView_DICOM_Web.lnk')) {"
                 "  $lnk = Join-Path $desktop $name;"
                 "  if (Test-Path $lnk) {"

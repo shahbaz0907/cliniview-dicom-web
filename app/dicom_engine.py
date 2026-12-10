@@ -162,7 +162,7 @@ def ingest_dicom_dataset(
 
 
 class DicomSCPManager:
-    """Manages the local DICOM SCP listener so GE LOGIQ Totus can push images & verify."""
+    """Manages the local DICOM SCP listener so imaging machines can push images & verify."""
 
     def __init__(self, on_image_received: Callable[[dict[str, Any]], None] | None = None):
         self._server = None
@@ -297,7 +297,7 @@ def test_machine_echo(
     local_ae: str,
     timeout: float = 4.0,
 ) -> dict[str, Any]:
-    """Check TCP reachability and run DICOM C-ECHO to the GE LOGIQ Totus machine."""
+    """Check TCP reachability and run DICOM C-ECHO to the imaging machine."""
     # Step 1: Quick TCP port test
     try:
         with socket.create_connection((remote_ip, int(remote_port)), timeout=timeout):
@@ -332,7 +332,7 @@ def test_machine_echo(
 
     msg = (
         f"TCP port {remote_port} is open on {remote_ip}, but DICOM association with AE '{remote_ae}' was rejected. "
-        "Verify Calling AE Title on GE LOGIQ Totus Dicom settings."
+        "Verify Calling AE Title on the imaging machine's DICOM settings."
     )
     db.add_dicom_log("SCU_ECHO", "ERROR", msg, remote_ae, remote_ip)
     return {"ok": False, "tcp_reachable": True, "dicom_echo": False, "message": msg}
@@ -347,7 +347,7 @@ def query_machine_studies(
     patient_id: str = "",
     study_date: str = "",
 ) -> dict[str, Any]:
-    """Query studies stored on the GE LOGIQ Totus via DICOM C-FIND."""
+    """Query studies stored on the imaging machine via DICOM C-FIND."""
     ae = AE(ae_title=local_ae)
     ae.acse_timeout = 8.0
     ae.dimse_timeout = 10.0
@@ -400,7 +400,7 @@ def fetch_study_from_machine(
     local_ae: str,
     study_uid: str,
 ) -> dict[str, Any]:
-    """Fetch a study from GE LOGIQ Totus using C-MOVE, falling back to C-GET."""
+    """Fetch a study from the imaging machine using C-MOVE, falling back to C-GET."""
     ae = AE(ae_title=local_ae)
     ae.acse_timeout = 10.0
     ae.dimse_timeout = 30.0
@@ -461,7 +461,7 @@ def fetch_study_from_machine(
 
     msg = (
         "Could not pull study via C-MOVE or C-GET. Ensure this PC's AE Title & IP are "
-        "registered on the GE LOGIQ Totus Dicom screen, or push directly from the machine."
+        "registered on the imaging machine's DICOM screen, or push directly from the machine."
     )
     db.add_dicom_log("C-MOVE/GET", "ERROR", msg, remote_ae, remote_ip)
     return {"ok": False, "message": msg}

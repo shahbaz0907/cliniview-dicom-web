@@ -47,6 +47,8 @@ def create_shortcut(app_dir: Path, log_fn) -> None:
         "$desktop = [Environment]::GetFolderPath('Desktop');"
         "$startMenu = [Environment]::GetFolderPath('Programs');"
         "foreach ($dir in @($desktop, $startMenu)) {"
+        "  $oldLnk = Join-Path $dir 'GE LOGIQ Totus Web DICOM.lnk';"
+        "  if (Test-Path $oldLnk) { Remove-Item $oldLnk -Force -ErrorAction SilentlyContinue };"
         "  $lnk = Join-Path $dir 'CliniView DICOM Web.lnk';"
         "  $sc = $ws.CreateShortcut($lnk);"
         f"  $sc.TargetPath = '{target_str}';"

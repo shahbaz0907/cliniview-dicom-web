@@ -10,12 +10,17 @@
       background: radial-gradient(circle at 20% 20%, #0f2744 0%, #070e1a 70%);
       min-height: 100vh;
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: center;
-      padding: 36px 16px;
+      padding: 24px 16px;
       color: #e2e8f0;
     }
-    .dbm-wrap { width: 100%; max-width: 960px; }
+    .dbm-wrap { width: 100%; max-width: 960px; margin: auto; }
+    .dbm-table-wrap { width: 100%; overflow-x: auto; }
+    @media (max-width: 640px) {
+      .dbm-card { padding: 16px; }
+      .dbm-header h1 { font-size: 19px; }
+    }
     .dbm-header {
       display: flex;
       justify-content: space-between;
@@ -75,6 +80,7 @@
           <h2 style="margin:0;font-size:17px;">Available Databases</h2>
           <button id="btn-dbm-refresh" class="btn btn-secondary btn-sm">Refresh List</button>
         </div>
+        <div class="dbm-table-wrap">
         <table class="data-table">
           <thead>
             <tr>
@@ -87,6 +93,7 @@
           </thead>
           <tbody id="dbm-list-tbody"></tbody>
         </table>
+        </div>
         <div id="dbm-list-msg" class="dbm-msg"></div>
       </div>
 

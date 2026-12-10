@@ -1,1 +1,1 @@
-# GE LOGIQ Totus Web DICOM Workstation
+# CliniView DICOM Web Workstation (cliniview_dicom)

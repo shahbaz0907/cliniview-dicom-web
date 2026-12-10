@@ -183,7 +183,7 @@ function connectWebSocket() {
           openStudy(state.currentStudy.study_instance_uid, false);
         }
       } else if (msg.type === "study_fetched") {
-        toast("Study fetched from GE LOGIQ Totus!");
+        toast("Study fetched from imaging machine!");
         if (hasScreen("worklist")) loadStudies();
       }
     } catch {}
@@ -260,7 +260,7 @@ $("#config-form").addEventListener("submit", async (e) => {
 $("#btn-test-echo").addEventListener("click", async () => {
   const box = $("#echo-result");
   box.classList.remove("hidden");
-  box.textContent = "Testing TCP & DICOM C-ECHO to GE LOGIQ Totus...";
+  box.textContent = "Testing TCP & DICOM C-ECHO to imaging machine...";
   try {
     const res = await api("/api/machine/echo", { method: "POST" });
     box.style.borderColor = res.ok ? "#1f6f43" : "#7d2c25";
@@ -286,7 +286,7 @@ $("#btn-run-diag").addEventListener("click", async () => {
 
 $("#btn-query-machine").addEventListener("click", async () => {
   const list = $("#machine-studies-list");
-  list.innerHTML = `<div class="muted">Querying GE LOGIQ Totus via C-FIND...</div>`;
+  list.innerHTML = `<div class="muted">Querying imaging machine via C-FIND...</div>`;
   try {
     const res = await api("/api/machine/query", {
       method: "POST",
@@ -316,7 +316,7 @@ $("#btn-query-machine").addEventListener("click", async () => {
         <button class="btn btn-primary btn-sm">Fetch Study</button>
       `;
       row.querySelector("button").addEventListener("click", async () => {
-        toast("Fetching study from GE LOGIQ Totus...");
+        toast("Fetching study from imaging machine...");
         const f = await api("/api/machine/fetch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1905,7 +1905,7 @@ function buildTourSteps() {
       sel: '[data-tab="studies"]',
       screen: "worklist",
       title: "Studies Worklist",
-      desc: "View all ultrasound studies received from the GE LOGIQ Totus scanner, search patients, or download PDF reports.",
+      desc: "View all imaging studies received from your DICOM scanners, search patients, or download PDF reports.",
     },
     {
       sel: "#btn-upload-wrap",
@@ -1923,7 +1923,7 @@ function buildTourSteps() {
       sel: '[data-tab="network"]',
       screen: "network",
       title: "Machine & Network Setup",
-      desc: "Configure your GE LOGIQ Totus connection, run C-ECHO tests, and fetch studies directly from the scanner.",
+      desc: "Configure your DICOM machine connection, run C-ECHO tests, and fetch studies directly from the scanner.",
     },
     {
       sel: '[data-tab="logs"]',
