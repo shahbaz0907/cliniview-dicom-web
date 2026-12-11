@@ -891,12 +891,19 @@ def remove_study(
 @app.get("/api/studies/{study_uid}/report.pdf")
 def download_study_pdf(
     study_uid: str,
+    include_header: bool = Query(default=True),
     user: dict[str, Any] = Depends(auth.require_permission(right="read")),
 ):
     study = db.get_study_detail(study_uid)
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
-    pdf_bytes = export_study_pdf_bytes(study, study.get("instances", []))
+    branding = db.get_branding()
+    pdf_bytes = export_study_pdf_bytes(
+        study,
+        study.get("instances", []),
+        include_header=include_header,
+        branding=branding,
+    )
     safe_name = (study.get("patient_name") or "Patient").replace(" ", "_")
     return Response(
         content=pdf_bytes,

@@ -315,21 +315,65 @@ def export_modified_dicom_bytes(
     return buf.getvalue()
 
 
-def _draw_report_header(c: canvas.Canvas, width: float, height: float, study: dict[str, Any]) -> float:
-    """Draw clinical report header matching the hospital radiology report layout (no images)."""
-    doc_name = (study.get("performing_physician") or "").strip() or "Consultant Radiologist"
-    inst_name = (study.get("institution_name") or "").strip() or "CliniView DICOM Web"
+def _draw_report_header(
+    c: canvas.Canvas,
+    width: float,
+    height: float,
+    study: dict[str, Any],
+    include_header: bool = True,
+    branding: dict[str, Any] | None = None,
+) -> float:
+    """Draw clinical report header (no scan images). Optionally includes hospital logo & CliniView header."""
+    import base64
 
-    y = height - 48
+    doc_name = (study.get("performing_physician") or "").strip() or "Consultant Radiologist"
+    inst_name = (
+        ((branding or {}).get("company_name") or "").strip()
+        or (study.get("institution_name") or "").strip()
+        or "Medical Imaging Center"
+    )
+
+    y = height - 44
+    if include_header:
+        text_x = 42
+        logo_url = ((branding or {}).get("company_logo") or "").strip()
+        if logo_url and "base64," in logo_url:
+            try:
+                raw_logo = base64.b64decode(logo_url.split("base64,", 1)[1])
+                logo_reader = ImageReader(io.BytesIO(raw_logo))
+                c.drawImage(
+                    logo_reader,
+                    42,
+                    y - 30,
+                    width=40,
+                    height=40,
+                    preserveAspectRatio=True,
+                    mask="auto",
+                )
+                text_x = 90
+            except Exception:
+                pass
+        c.setFillColorRGB(0.04, 0.32, 0.52)
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(text_x, y, inst_name)
+        c.setFillColorRGB(0.28, 0.35, 0.42)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(text_x, y - 14, "CliniView DICOM Web  •  Diagnostic Imaging Report")
+        y -= 36
+        c.setStrokeColorRGB(0.15, 0.35, 0.55)
+        c.setLineWidth(1.0)
+        c.line(42, y, width - 42, y)
+        y -= 16
+
     c.setFillColorRGB(0.08, 0.08, 0.08)
-    c.setFont("Helvetica-Bold", 15)
+    c.setFont("Helvetica-Bold", 13)
     c.drawString(42, y, doc_name)
-    y -= 15
+    y -= 14
     c.setFont("Helvetica", 9.5)
     c.setFillColorRGB(0.25, 0.25, 0.25)
     c.drawString(42, y, f"M.D. Radiodiagnosis (Consultant Radiologist)  •  {inst_name}")
 
-    y -= 18
+    y -= 16
     c.setStrokeColorRGB(0.15, 0.15, 0.15)
     c.setLineWidth(1.0)
     c.line(42, y, width - 42, y)
@@ -364,15 +408,17 @@ def _draw_report_header(c: canvas.Canvas, width: float, height: float, study: di
 def export_study_pdf_bytes(
     study: dict[str, Any],
     instances: list[dict[str, Any]] | None = None,
+    include_header: bool = True,
+    branding: dict[str, Any] | None = None,
 ) -> bytes:
-    """Generate a clinical radiology PDF report (text-only, no images)."""
+    """Generate a clinical radiology PDF report (text-only, no X-ray/US images)."""
     import textwrap
 
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     width, height = A4
 
-    y = _draw_report_header(c, width, height, study)
+    y = _draw_report_header(c, width, height, study, include_header=include_header, branding=branding)
 
     notes_raw = (study.get("clinical_notes") or "").strip()
     lines = notes_raw.splitlines() if notes_raw else []
@@ -410,7 +456,7 @@ def export_study_pdf_bytes(
         for wrapped in textwrap.wrap(stripped, width=88):
             if y < 95:
                 c.showPage()
-                y = _draw_report_header(c, width, height, study)
+                y = _draw_report_header(c, width, height, study, include_header=include_header, branding=branding)
                 c.setFont(font_name, 10.5)
             c.drawString(42, y, wrapped)
             y -= 15

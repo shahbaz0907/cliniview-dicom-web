@@ -1160,8 +1160,9 @@ function openPdfPreview(pdfUrl, title, filename) {
 $("#btn-export-pdf").addEventListener("click", () => {
   if (!state.currentStudy) return;
   const pname = (state.currentStudy.patient_name || "Patient").replace(/\^/g, " ").trim();
+  const incHeader = $("#chk-pdf-header")?.checked ? "1" : "0";
   openPdfPreview(
-    `/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/report.pdf`,
+    `/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/report.pdf?include_header=${incHeader}`,
     `Radiology Report — ${pname}`,
     `${pname.replace(/\s+/g, "_")}_Report.pdf`
   );
