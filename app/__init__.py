@@ -1,1 +1,1 @@
-# CliniView DICOM Web Workstation (cliniview_dicom)
+# CliniView DICOM Web Workstation (cliniview_app)

@@ -7,7 +7,7 @@ A locally-installable Windows web application that acts as a **Universal DICOM R
 ## Repository Structure
 
 ```text
-cliniview_dicom/
+cliniview_app/
 ├── app/
 │   ├── main.py              # FastAPI server, auth, RBAC, Odoo gateway & WebSocket (/ws)
 │   ├── auth.py              # PBKDF2-SHA256 password encryption, sessions, permissions & API keys
