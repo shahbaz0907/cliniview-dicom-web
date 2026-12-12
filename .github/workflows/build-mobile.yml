@@ -24,15 +24,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Accept Android SDK Licenses & Build APK
+      - name: Accept Android SDK Licenses & Build Release-Signed APK
         working-directory: mobile_android
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KS_PASS || 'CliniViewRelease786' }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'cliniview' }}
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          gradle assembleDebug --no-daemon
+          gradle assembleRelease --no-daemon
           mkdir -p ../dist_mobile
-          APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
-          test -n "$APK"
-          cp "$APK" ../dist_mobile/CliniView-Android.apk
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -n "$RAW_APK"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          keytool -genkey -v -keystore release.jks -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" -dname "CN=Shahbaz Abidali, OU=CliniView, O=Shahbaz Apps Store, C=IN"
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$RAW_APK" aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out ../dist_mobile/CliniView-Android.apk aligned.apk
+          "$BUILD_TOOLS/apksigner" verify ../dist_mobile/CliniView-Android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: CliniView-Android-APK
