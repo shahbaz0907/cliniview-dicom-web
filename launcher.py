@@ -1,4 +1,4 @@
-"""Windows Launcher for CliniView DICOM Web."""
+"""Hidden Background Launcher & System Tray Controller for CliniView DICOM Web."""
 from __future__ import annotations
 
 import os
@@ -37,46 +37,118 @@ def wait_for_health(url: str = "http://127.0.0.1:8080/api/health", timeout_s: fl
     return False
 
 
+def stop_server_process(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    capture_output=True,
+                    check=False,
+                )
+            else:
+                proc.terminate()
+    except Exception:
+        pass
+
+
+def load_tray_icon(app_dir: Path):
+    from PIL import Image
+
+    for p in (
+        app_dir / "data" / "custom_shortcut.ico",
+        app_dir / "static" / "app_icon.png",
+        app_dir / "static" / "app_icon.ico",
+    ):
+        if p.exists():
+            try:
+                return Image.open(p).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+            except Exception:
+                pass
+    return Image.new("RGBA", (64, 64), (2, 132, 199, 255))
+
+
 def main() -> int:
     app_dir = get_app_dir()
     os.chdir(app_dir)
     url = "http://127.0.0.1:8080"
 
     if is_port_open("127.0.0.1", 8080):
-        print("CliniView DICOM Web is already running. Opening browser...")
         webbrowser.open(url)
         return 0
 
     venv_py = app_dir / ".venv" / "Scripts" / "python.exe"
     if not venv_py.exists():
-        print(f"[ERROR] Virtual environment not found at: {venv_py}")
-        print("Please run CliniView_Installer.exe first to install dependencies.")
-        input("Press Enter to exit...")
+        try:
+            import tkinter as tk
+            from tkinter import messagebox
+
+            r = tk.Tk()
+            r.withdraw()
+            messagebox.showerror(
+                "CliniView DICOM Web",
+                f"Virtual environment not found at:\n{venv_py}\n\nPlease run CliniView_Installer.exe first.",
+            )
+        except Exception:
+            pass
         return 1
 
-    print("============================================================")
-    print("  CliniView DICOM Web - Local PACS & Diagnostic Workstation")
-    print("============================================================")
-    print(f"Starting server from: {app_dir}")
-    print("Web UI: http://127.0.0.1:8080  |  DB Manager: http://127.0.0.1:8080/db_manager")
-    print("Keep this window open while using CliniView DICOM Web.")
+    log_dir = app_dir / "data"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = open(log_dir / "server.log", "a", encoding="utf-8", errors="ignore")
 
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     proc = subprocess.Popen(
         [str(venv_py), "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"],
         cwd=str(app_dir),
+        stdout=log_file,
+        stderr=log_file,
+        creationflags=no_win,
     )
 
-    if wait_for_health():
-        webbrowser.open(url)
-    else:
-        print("[WARN] Server took longer than expected to respond; opening browser anyway...")
-        webbrowser.open(url)
+    wait_for_health()
+    webbrowser.open(url)
 
     try:
-        return proc.wait()
-    except KeyboardInterrupt:
-        proc.terminate()
-        return 0
+        import pystray
+
+        def on_open(icon, item):
+            webbrowser.open(url)
+
+        def on_dbm(icon, item):
+            webbrowser.open(f"{url}/db_manager")
+
+        def on_quit(icon, item):
+            stop_server_process(proc)
+            icon.stop()
+
+        tray = pystray.Icon(
+            "CliniViewDICOMWeb",
+            load_tray_icon(app_dir),
+            "CliniView DICOM Web (Running on :8080)",
+            menu=pystray.Menu(
+                pystray.MenuItem("Open CliniView Workstation", on_open, default=True),
+                pystray.MenuItem("Open Database Manager (/db_manager)", on_dbm),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Quit & Stop Server", on_quit),
+            ),
+        )
+        tray.run()
+    except Exception:
+        try:
+            proc.wait()
+        except KeyboardInterrupt:
+            pass
+    finally:
+        stop_server_process(proc)
+        try:
+            log_file.close()
+        except Exception:
+            pass
+    return 0
 
 
 if __name__ == "__main__":
