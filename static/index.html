@@ -93,19 +93,9 @@
         <span>Viewer &amp; Editor</span>
       </button>
       <div class="step-line" data-screen-line="viewer"></div>
-      <button class="nav-step" data-tab="masters" data-screen="viewer">
-        <span class="step-icon">📝</span>
-        <span>Diagnosis Masters</span>
-      </button>
-      <div class="step-line" data-screen-line="viewer"></div>
       <button class="nav-step" data-tab="network" data-screen="network">
         <span class="step-icon">📡</span>
         <span>Machine &amp; Network</span>
-      </button>
-      <div class="step-line" data-screen-line="network"></div>
-      <button class="nav-step" data-tab="logs" data-screen="logs">
-        <span class="step-icon">🧾</span>
-        <span>DICOM Logs</span>
       </button>
       <div class="step-line" data-screen-line="admin"></div>
       <button class="nav-step" data-tab="admin" data-screen="admin">
@@ -126,6 +116,18 @@
         <input type="file" id="dcm-upload-zip" accept=".zip,application/zip,application/x-zip-compressed" hidden />
       </div>
       <button class="notif-pill hidden" id="notif-pill" title="View newly received studies">🔔 0</button>
+      <div class="user-menu-wrap" id="settings-menu-wrap">
+        <button type="button" class="user-menu-btn" id="settings-menu-btn" title="Settings &amp; Masters">
+          <span>⚙️</span>
+          <span>Settings</span>
+          <span>▾</span>
+        </button>
+        <div class="user-menu-dropdown hidden" id="settings-menu-dropdown" style="min-width:210px;">
+          <button type="button" class="user-menu-item" data-settings-tab="masters" data-screen="viewer">📝 Diagnosis Masters</button>
+          <button type="button" class="user-menu-item" data-settings-tab="report-layout" data-screen="viewer">🖨️ PDF Report Layout</button>
+          <button type="button" class="user-menu-item" data-settings-tab="logs" data-screen="logs">🧾 DICOM Logs</button>
+        </div>
+      </div>
       <div class="user-menu-wrap" id="user-menu-wrap">
         <button type="button" class="user-menu-btn" id="user-menu-btn">
           <span>👤</span>
@@ -746,6 +748,78 @@
             </thead>
             <tbody id="masters-tbody"></tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: PDF REPORT LAYOUT MASTER -->
+    <section id="tab-report-layout" class="tab-panel">
+      <div class="panel-header">
+        <div>
+          <h1>PDF Report Layout Master</h1>
+          <p class="muted">Configure hospital header, logo/name placement, Patient ID barcode, consultant doctor position, and patient info layout with live side-by-side preview.</p>
+        </div>
+      </div>
+      <div class="admin-grid" style="grid-template-columns: 380px 1fr;">
+        <div class="card">
+          <h2 style="margin-top:0;">Layout Settings</h2>
+          <form id="report-layout-form" class="meta-form">
+            <label>Header Display Mode
+              <select id="rl-header-mode">
+                <option value="both">Header with Name &amp; Logo</option>
+                <option value="name_only">Header with Only Name</option>
+                <option value="logo_only">Header with Only Logo</option>
+                <option value="none">No Top Header (Pre-printed Letterhead)</option>
+              </select>
+            </label>
+            <label>Header Position
+              <select id="rl-header-align">
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <label>Patient &amp; Doctor Information Layout
+              <select id="rl-patient-layout">
+                <option value="classic_split">1. Classic Two-Column Split</option>
+                <option value="boxed_grid">2. Boxed Clinical Table Grid</option>
+                <option value="compact_banner">3. Compact Shaded Banner</option>
+                <option value="stacked_cards">4. Dual Stacked Cards (Patient | Visit)</option>
+                <option value="minimal_clean">5. Minimalist Clean Rules</option>
+                <option value="barcode_right">6. Patient Left + Large Barcode Right</option>
+              </select>
+            </label>
+            <div class="form-row-2">
+              <label>Consultant Doctor Position
+                <select id="rl-consultant-pos">
+                  <option value="both">Top &amp; Bottom</option>
+                  <option value="top">Top Only</option>
+                  <option value="bottom">Bottom Only</option>
+                </select>
+              </label>
+              <label>Consultant Doctor Side
+                <select id="rl-consultant-align">
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                </select>
+              </label>
+            </div>
+            <label class="chk"><input type="checkbox" id="rl-header-line" checked /> Display Header Divider Line</label>
+            <label class="chk"><input type="checkbox" id="rl-show-barcode" checked /> Generate Patient ID Barcode</label>
+            <div class="btn-row" style="margin-top:8px;">
+              <button type="submit" class="btn btn-primary">Save Layout Master</button>
+              <button type="button" class="btn btn-secondary" id="btn-rl-refresh">Refresh Preview</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card" style="padding:12px;display:flex;flex-direction:column;min-height:660px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong>Live PDF Report Preview</strong>
+            <span class="muted" style="font-size:12px;">Updates automatically when any layout option changes</span>
+          </div>
+          <iframe id="rl-preview-frame" title="PDF Report Layout Preview" style="flex:1;width:100%;min-height:610px;border:1px solid var(--border);border-radius:8px;background:#1e293b;"></iframe>
         </div>
       </div>
     </section>

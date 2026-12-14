@@ -945,11 +945,13 @@ def download_study_pdf(
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
     branding = db.get_branding()
+    layout_cfg = db.get_report_layout_config()
     pdf_bytes = export_study_pdf_bytes(
         study,
         study.get("instances", []),
         include_header=include_header,
         branding=branding,
+        layout_cfg=layout_cfg,
     )
     safe_name = (study.get("patient_name") or "Patient").replace(" ", "_")
     return Response(
@@ -1181,7 +1183,13 @@ async def send_study_report(
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
     cfg = db.get_messaging_config()
-    pdf_bytes = export_study_pdf_bytes(study, study.get("instances", []))
+    pdf_bytes = export_study_pdf_bytes(
+        study,
+        study.get("instances", []),
+        include_header=True,
+        branding=db.get_branding(),
+        layout_cfg=db.get_report_layout_config(),
+    )
     safe_name = (study.get("patient_name") or "Patient").replace("^", "_").replace(" ", "_")
     filename = f"{safe_name}_Report.pdf"
     pname = (study.get("patient_name") or "Patient").replace("^", " ").strip()
@@ -1523,6 +1531,81 @@ def db_manager_change_password(payload: DBManagerPasswordPayload, request: Reque
     db.add_dbm_security_log("DBM_PASSWORD_CHANGED", ip, "Updated /db_manager master password")
     db.add_auth_log("db_manager", "DBM_PASSWORD_CHANGED", ip, "Updated /db_manager master password")
     return {"ok": True}
+
+
+class ReportLayoutPayload(BaseModel):
+    header_mode: str = "both"
+    header_align: str = "left"
+    show_header_line: bool = True
+    show_barcode: bool = True
+    patient_layout: str = "classic_split"
+    consultant_position: str = "both"
+    consultant_align: str = "right"
+
+
+@app.get("/api/report-layout")
+def get_report_layout(
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
+    return {"config": db.get_report_layout_config()}
+
+
+@app.post("/api/report-layout")
+def save_report_layout(
+    payload: ReportLayoutPayload,
+    user: dict[str, Any] = Depends(auth.require_permission(right="write")),
+):
+    cfg = db.save_report_layout_config(payload.model_dump())
+    db.add_auth_log(user["username"], "REPORT_LAYOUT_UPDATED", "", f"Updated PDF report layout: {cfg['patient_layout']}")
+    return {"ok": True, "config": cfg}
+
+
+@app.get("/api/report-layout/preview.pdf")
+def preview_report_layout(
+    header_mode: str = "both",
+    header_align: str = "left",
+    show_header_line: bool = True,
+    show_barcode: bool = True,
+    patient_layout: str = "classic_split",
+    consultant_position: str = "both",
+    consultant_align: str = "right",
+    user: dict[str, Any] = Depends(auth.require_permission(right="read")),
+):
+    sample_study = {
+        "patient_name": "LAXMIBEN V CHAUDHARY 45Y REF DR MOHSINALI MANSURI",
+        "patient_id": "1412002",
+        "patient_birth_date": "19810412",
+        "patient_sex": "F",
+        "study_date": "20261214",
+        "accession_number": "ACC-2026-009",
+        "modality": "CR",
+        "referring_physician": "Dr. Mohsinali Mansuri",
+        "performing_physician": "Dr. AbidHusain S. Sheliya",
+        "institution_name": db.get_branding().get("company_name") or "Medical Imaging Center",
+        "study_description": "X RAY ABDOMEN STANDING",
+        "clinical_notes": "X RAY ABDOMEN STANDING:\n\nNo evidence of abnormal airfluid levels in abdomen.\nNo e/o free gas under domes of diaphragm.\nNo radioopacity is noted in abdomen.",
+    }
+    cfg = {
+        "header_mode": header_mode,
+        "header_align": header_align,
+        "show_header_line": show_header_line,
+        "show_barcode": show_barcode,
+        "patient_layout": patient_layout,
+        "consultant_position": consultant_position,
+        "consultant_align": consultant_align,
+    }
+    pdf_bytes = export_study_pdf_bytes(
+        sample_study,
+        [],
+        include_header=(header_mode != "none"),
+        branding=db.get_branding(),
+        layout_cfg=cfg,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="Layout_Preview.pdf"'},
+    )
 
 
 @app.get("/favicon.ico")

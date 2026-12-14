@@ -315,6 +315,29 @@ def export_modified_dicom_bytes(
     return buf.getvalue()
 
 
+def _draw_patient_id_barcode(c: canvas.Canvas, x: float, y: float, patient_id: str, bar_height: float = 18.0, bar_width: float = 0.85) -> float:
+    """Draw a Code128 barcode for Patient ID and return its width."""
+    val = (patient_id or "").strip()
+    if not val or val == "-":
+        return 0.0
+    try:
+        from reportlab.graphics.barcode import code128
+        bc = code128.Code128(val, barHeight=bar_height, barWidth=bar_width)
+        bc.drawOn(c, x, y)
+        return float(bc.width)
+    except Exception:
+        return 0.0
+
+
+def _draw_aligned_text(c: canvas.Canvas, width: float, y: float, text: str, align: str = "left", margin: float = 42.0) -> None:
+    if align == "center":
+        c.drawCentredString(width / 2.0, y, text)
+    elif align == "right":
+        c.drawRightString(width - margin, y, text)
+    else:
+        c.drawString(margin, y, text)
+
+
 def _draw_report_header(
     c: canvas.Canvas,
     width: float,
@@ -322,9 +345,20 @@ def _draw_report_header(
     study: dict[str, Any],
     include_header: bool = True,
     branding: dict[str, Any] | None = None,
+    layout_cfg: dict[str, Any] | None = None,
 ) -> float:
-    """Draw clinical report header (no scan images). Optionally includes hospital logo & CliniView header."""
+    """Draw configurable clinical report header (no scan images) with matched logo height, barcode, and 6 patient layouts."""
     import base64
+    import textwrap
+
+    cfg = layout_cfg or {}
+    header_mode = str(cfg.get("header_mode", "both")) if include_header else "none"
+    header_align = str(cfg.get("header_align", "left"))
+    show_header_line = bool(cfg.get("show_header_line", True))
+    show_barcode = bool(cfg.get("show_barcode", True))
+    patient_layout = str(cfg.get("patient_layout", "classic_split"))
+    consultant_pos = str(cfg.get("consultant_position", "both"))
+    consultant_align = str(cfg.get("consultant_align", "right"))
 
     doc_name = (study.get("performing_physician") or "").strip() or "Consultant Radiologist"
     inst_name = (
@@ -332,54 +366,89 @@ def _draw_report_header(
         or (study.get("institution_name") or "").strip()
         or "Medical Imaging Center"
     )
+    sub_title = "CliniView DICOM Web  •  Diagnostic Imaging Report"
 
-    y = height - 44
-    if include_header:
-        text_x = 42
-        logo_url = ((branding or {}).get("company_logo") or "").strip()
-        if logo_url and "base64," in logo_url:
-            try:
-                raw_logo = base64.b64decode(logo_url.split("base64,", 1)[1])
-                logo_reader = ImageReader(io.BytesIO(raw_logo))
-                c.drawImage(
-                    logo_reader,
-                    42,
-                    y - 30,
-                    width=40,
-                    height=40,
-                    preserveAspectRatio=True,
-                    mask="auto",
-                )
-                text_x = 90
-            except Exception:
-                pass
-        c.setFillColorRGB(0.04, 0.32, 0.52)
-        c.setFont("Helvetica-Bold", 14)
-        c.drawString(text_x, y, inst_name)
-        c.setFillColorRGB(0.28, 0.35, 0.42)
-        c.setFont("Helvetica-Bold", 9.5)
-        c.drawString(text_x, y - 14, "CliniView DICOM Web  •  Diagnostic Imaging Report")
-        y -= 36
-        c.setStrokeColorRGB(0.15, 0.35, 0.55)
-        c.setLineWidth(1.0)
-        c.line(42, y, width - 42, y)
-        y -= 16
+    y = height - 42
+    margin = 42.0
 
-    c.setFillColorRGB(0.08, 0.08, 0.08)
-    c.setFont("Helvetica-Bold", 13)
-    c.drawString(42, y, doc_name)
-    y -= 14
-    c.setFont("Helvetica", 9.5)
-    c.setFillColorRGB(0.25, 0.25, 0.25)
-    c.drawString(42, y, f"M.D. Radiodiagnosis (Consultant Radiologist)  •  {inst_name}")
+    # --- 1. Header Banner (Logo + Name / Name Only / Logo Only / None) ---
+    if header_mode != "none":
+        logo_reader = None
+        if header_mode in ("both", "logo_only"):
+            logo_url = ((branding or {}).get("company_logo") or "").strip()
+            if logo_url and "base64," in logo_url:
+                try:
+                    raw_logo = base64.b64decode(logo_url.split("base64,", 1)[1])
+                    logo_reader = ImageReader(io.BytesIO(raw_logo))
+                except Exception:
+                    logo_reader = None
 
-    y -= 16
-    c.setStrokeColorRGB(0.15, 0.15, 0.15)
-    c.setLineWidth(1.0)
-    c.line(42, y, width - 42, y)
+        logo_h = 26.0  # Matches 2-line name block height
+        logo_w = 26.0
+        gap = 8.0
+        c.setFont("Helvetica-Bold", 13.5)
+        name_w = c.stringWidth(inst_name, "Helvetica-Bold", 13.5)
+        c.setFont("Helvetica-Bold", 9.0)
+        sub_w = c.stringWidth(sub_title, "Helvetica-Bold", 9.0)
+        text_block_w = max(name_w, sub_w)
 
-    # Patient & Visit Details
-    y -= 18
+        show_logo = (header_mode in ("both", "logo_only")) and logo_reader is not None
+        show_name = header_mode in ("both", "name_only")
+
+        total_w = (logo_w if show_logo else 0.0) + (gap if (show_logo and show_name) else 0.0) + (text_block_w if show_name else 0.0)
+        if header_align == "center":
+            start_x = (width - total_w) / 2.0
+        elif header_align == "right":
+            start_x = width - margin - total_w
+        else:
+            start_x = margin
+
+        cur_x = start_x
+        if show_logo:
+            c.drawImage(
+                logo_reader,
+                cur_x,
+                y - 17.0,
+                width=logo_w,
+                height=logo_h,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+            cur_x += logo_w + gap
+        if show_name:
+            c.setFillColorRGB(0.04, 0.32, 0.52)
+            c.setFont("Helvetica-Bold", 13.5)
+            c.drawString(cur_x, y, inst_name)
+            c.setFillColorRGB(0.28, 0.35, 0.42)
+            c.setFont("Helvetica-Bold", 9.0)
+            c.drawString(cur_x, y - 13.0, sub_title)
+
+        y -= 28.0
+        if show_header_line:
+            c.setStrokeColorRGB(0.15, 0.35, 0.55)
+            c.setLineWidth(1.0)
+            c.line(margin, y, width - margin, y)
+            y -= 15.0
+        else:
+            y -= 10.0
+
+    # --- 2. Top Consultant Doctor Block ---
+    if consultant_pos in ("top", "both"):
+        c.setFillColorRGB(0.08, 0.08, 0.08)
+        c.setFont("Helvetica-Bold", 12.0)
+        _draw_aligned_text(c, width, y, doc_name, consultant_align, margin)
+        y -= 13.0
+        c.setFont("Helvetica", 9.0)
+        c.setFillColorRGB(0.25, 0.25, 0.25)
+        _draw_aligned_text(c, width, y, f"M.D. Radiodiagnosis (Consultant Radiologist)  •  {inst_name}", consultant_align, margin)
+        y -= 12.0
+        if show_header_line:
+            c.setStrokeColorRGB(0.2, 0.2, 0.2)
+            c.setLineWidth(0.7)
+            c.line(margin, y, width - margin, y)
+        y -= 14.0
+
+    # --- 3. Patient & Visit Details (6 Distinct Non-Overlapping Layouts) ---
     patient_name = (study.get("patient_name") or "UNKNOWN").replace("^", " ").strip().upper()
     patient_id = (study.get("patient_id") or "-").strip()
     dob = (study.get("patient_birth_date") or "-").strip()
@@ -388,21 +457,123 @@ def _draw_report_header(
     ref_doc = (study.get("referring_physician") or "-").replace("^", " ").strip()
     acc_no = (study.get("accession_number") or "-").strip()
     modality = (study.get("modality") or "US").strip()
+    pname_lines = textwrap.wrap(patient_name, width=36) or [patient_name]
 
     c.setFillColorRGB(0.05, 0.05, 0.05)
-    c.setFont("Helvetica-Bold", 10.5)
-    c.drawString(42, y, patient_name)
-    c.setFont("Helvetica", 9.5)
-    c.drawString(280, y, f"DOB: {dob}  |  Sex: {sex}")
-    c.drawRightString(width - 42, y, f"Visit Date: {visit_date}")
 
-    y -= 15
-    c.drawString(42, y, f"Patient ID: [{patient_id}]   |   Ref #: {acc_no}")
-    c.drawRightString(width - 42, y, f"Modality: {modality}   |   Ext. Ref. Doctor: {ref_doc}")
+    if patient_layout == "boxed_grid":
+        box_h = 56.0 + max(0, len(pname_lines) - 1) * 12.0
+        c.setStrokeColorRGB(0.65, 0.72, 0.80)
+        c.setLineWidth(0.8)
+        c.rect(margin, y - box_h + 10.0, width - 2 * margin, box_h, stroke=1, fill=0)
+        c.line(width / 2.0 + 10.0, y - box_h + 10.0, width / 2.0 + 10.0, y + 10.0)
+        py = y - 3.0
+        c.setFont("Helvetica-Bold", 10.0)
+        for ln in pname_lines:
+            c.drawString(margin + 8, py, ln)
+            py -= 12.0
+        c.setFont("Helvetica", 9.0)
+        c.drawString(margin + 8, py, f"Patient ID: {patient_id}   |   Ref #: {acc_no}")
+        c.drawString(margin + 8, py - 13.0, f"DOB: {dob}   |   Sex: {sex}")
+        rx = width / 2.0 + 18.0
+        c.drawString(rx, y - 3.0, f"Visit Date: {visit_date}   |   Modality: {modality}")
+        c.drawString(rx, y - 16.0, f"Ref. Doctor: {ref_doc[:34]}")
+        if show_barcode:
+            _draw_patient_id_barcode(c, rx, y - box_h + 14.0, patient_id, bar_height=16.0, bar_width=0.75)
+        y -= (box_h + 8.0)
 
-    y -= 10
-    c.line(42, y, width - 42, y)
-    return y - 24
+    elif patient_layout == "compact_banner":
+        box_h = 46.0 + max(0, len(pname_lines) - 1) * 12.0
+        c.setFillColorRGB(0.94, 0.96, 0.98)
+        c.setStrokeColorRGB(0.75, 0.82, 0.88)
+        c.rect(margin, y - box_h + 10.0, width - 2 * margin, box_h, stroke=1, fill=1)
+        c.setFillColorRGB(0.05, 0.05, 0.05)
+        py = y - 4.0
+        c.setFont("Helvetica-Bold", 10.5)
+        for ln in pname_lines:
+            c.drawString(margin + 8, py, ln)
+            py -= 12.0
+        c.setFont("Helvetica", 9.0)
+        c.drawString(margin + 8, py, f"ID: {patient_id}  |  DOB: {dob}  |  Sex: {sex}  |  Modality: {modality}  |  Date: {visit_date}")
+        if show_barcode:
+            _draw_patient_id_barcode(c, width - margin - 130.0, y - box_h + 15.0, patient_id, bar_height=18.0, bar_width=0.75)
+        y -= (box_h + 10.0)
+
+    elif patient_layout == "stacked_cards":
+        card_w = (width - 2 * margin - 12.0) / 2.0
+        card_h = 54.0 + max(0, len(pname_lines) - 1) * 12.0
+        c.setStrokeColorRGB(0.7, 0.76, 0.82)
+        c.rect(margin, y - card_h + 10.0, card_w, card_h, stroke=1, fill=0)
+        c.rect(margin + card_w + 12.0, y - card_h + 10.0, card_w, card_h, stroke=1, fill=0)
+        py = y - 4.0
+        c.setFont("Helvetica-Bold", 10.0)
+        for ln in pname_lines:
+            c.drawString(margin + 8, py, ln)
+            py -= 12.0
+        c.setFont("Helvetica", 9.0)
+        c.drawString(margin + 8, py, f"ID: {patient_id}  |  DOB: {dob}  |  Sex: {sex}")
+        rx = margin + card_w + 20.0
+        c.drawString(rx, y - 4.0, f"Visit Date: {visit_date}  |  Modality: {modality}")
+        c.drawString(rx, y - 17.0, f"Ref #: {acc_no}  |  Ref. Doc: {ref_doc[:24]}")
+        if show_barcode:
+            _draw_patient_id_barcode(c, rx, y - card_h + 14.0, patient_id, bar_height=16.0, bar_width=0.72)
+        y -= (card_h + 8.0)
+
+    elif patient_layout == "minimal_clean":
+        py = y
+        c.setFont("Helvetica-Bold", 10.5)
+        for ln in pname_lines:
+            c.drawString(margin, py, ln)
+            py -= 13.0
+        c.setFont("Helvetica", 9.0)
+        c.drawString(margin, py, f"Patient ID: {patient_id}   •   DOB: {dob}   •   Sex: {sex}   •   Visit Date: {visit_date}   •   Modality: {modality}")
+        if show_barcode:
+            _draw_patient_id_barcode(c, width - margin - 125.0, py + 10.0, patient_id, bar_height=16.0, bar_width=0.72)
+        y = py - 12.0
+        c.setStrokeColorRGB(0.25, 0.25, 0.25)
+        c.line(margin, y, width - margin, y)
+        y -= 16.0
+
+    elif patient_layout == "barcode_right":
+        py = y
+        c.setFont("Helvetica-Bold", 10.5)
+        for ln in pname_lines:
+            c.drawString(margin, py, ln)
+            py -= 13.0
+        c.setFont("Helvetica", 9.0)
+        c.drawString(margin, py, f"Patient ID: [{patient_id}]   |   DOB: {dob}   |   Sex: {sex}")
+        py -= 13.0
+        c.drawString(margin, py, f"Visit Date: {visit_date}   |   Modality: {modality}   |   Ref. Doc: {ref_doc[:28]}")
+        if show_barcode:
+            _draw_patient_id_barcode(c, width - margin - 140.0, py + 4.0, patient_id, bar_height=26.0, bar_width=0.85)
+        y = py - 10.0
+        c.setStrokeColorRGB(0.2, 0.2, 0.2)
+        c.line(margin, y, width - margin, y)
+        y -= 16.0
+
+    else:
+        # classic_split (default — wrapped patient name so it never overlaps DOB/Sex)
+        py = y
+        c.setFont("Helvetica-Bold", 10.5)
+        for idx, ln in enumerate(pname_lines):
+            c.drawString(margin, py, ln)
+            if idx == 0:
+                c.setFont("Helvetica", 9.5)
+                c.drawRightString(width - margin, py, f"Visit Date: {visit_date}   |   DOB: {dob}  |  Sex: {sex}")
+                c.setFont("Helvetica-Bold", 10.5)
+            py -= 13.0
+        c.setFont("Helvetica", 9.5)
+        c.drawString(margin, py, f"Patient ID: [{patient_id}]   |   Ref #: {acc_no}")
+        c.drawRightString(width - margin, py, f"Modality: {modality}   |   Ext. Ref. Doctor: {ref_doc[:28]}")
+        if show_barcode:
+            py -= 22.0
+            _draw_patient_id_barcode(c, margin, py, patient_id, bar_height=16.0, bar_width=0.8)
+        y = py - 10.0
+        c.setStrokeColorRGB(0.15, 0.15, 0.15)
+        c.line(margin, y, width - margin, y)
+        y -= 18.0
+
+    return y
 
 
 def export_study_pdf_bytes(
@@ -410,15 +581,25 @@ def export_study_pdf_bytes(
     instances: list[dict[str, Any]] | None = None,
     include_header: bool = True,
     branding: dict[str, Any] | None = None,
+    layout_cfg: dict[str, Any] | None = None,
 ) -> bytes:
     """Generate a clinical radiology PDF report (text-only, no X-ray/US images)."""
     import textwrap
+
+    cfg = layout_cfg or {}
+    consultant_pos = str(cfg.get("consultant_position", "both"))
+    consultant_align = str(cfg.get("consultant_align", "right"))
 
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     width, height = A4
 
-    y = _draw_report_header(c, width, height, study, include_header=include_header, branding=branding)
+    y = _draw_report_header(
+        c, width, height, study,
+        include_header=include_header,
+        branding=branding,
+        layout_cfg=cfg,
+    )
 
     notes_raw = (study.get("clinical_notes") or "").strip()
     lines = notes_raw.splitlines() if notes_raw else []
@@ -456,26 +637,39 @@ def export_study_pdf_bytes(
         for wrapped in textwrap.wrap(stripped, width=88):
             if y < 95:
                 c.showPage()
-                y = _draw_report_header(c, width, height, study, include_header=include_header, branding=branding)
+                y = _draw_report_header(
+                    c, width, height, study,
+                    include_header=include_header,
+                    branding=branding,
+                    layout_cfg=cfg,
+                )
                 c.setFont(font_name, 10.5)
             c.drawString(42, y, wrapped)
             y -= 15
 
-    # Footer Signature
+    # Footer Signature (aligned left / center / right as configured)
     footer_y = max(58, min(y - 36, 130))
     if y < 95:
         c.showPage()
         footer_y = height - 120
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(42, footer_y, "Thanks for Ref.,")
-    sig_x = width - 200
-    c.setLineWidth(0.8)
-    c.line(sig_x, footer_y + 12, width - 42, footer_y + 12)
-    c.setFont("Helvetica", 9.5)
-    c.drawCentredString((sig_x + width - 42) / 2, footer_y, "Radiologist")
-    doc_name = (study.get("performing_physician") or "").strip()
-    if doc_name:
-        c.drawCentredString((sig_x + width - 42) / 2, footer_y - 13, doc_name)
+    if consultant_align != "left":
+        c.drawString(42, footer_y, "Thanks for Ref.,")
+
+    if consultant_pos in ("bottom", "both"):
+        if consultant_align == "left":
+            sig_x0, sig_x1 = 42.0, 200.0
+        elif consultant_align == "center":
+            sig_x0, sig_x1 = width / 2.0 - 80.0, width / 2.0 + 80.0
+        else:
+            sig_x0, sig_x1 = width - 200.0, width - 42.0
+        c.setLineWidth(0.8)
+        c.line(sig_x0, footer_y + 12, sig_x1, footer_y + 12)
+        c.setFont("Helvetica", 9.5)
+        c.drawCentredString((sig_x0 + sig_x1) / 2.0, footer_y, "Radiologist")
+        doc_name = (study.get("performing_physician") or "").strip()
+        if doc_name:
+            c.drawCentredString((sig_x0 + sig_x1) / 2.0, footer_y - 13, doc_name)
 
     c.save()
     return buf.getvalue()

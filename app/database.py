@@ -800,7 +800,37 @@ def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
             "SELECT * FROM db_manager_security_logs ORDER BY id DESC LIMIT ?",
             (max(1, min(500, int(limit))),),
         ).fetchall()
-        return [dict(r) for r in rows].rowcount > 0
+        return [dict(r) for r in rows]
+
+
+DEFAULT_REPORT_LAYOUT: dict[str, Any] = {
+    "header_mode": "both",          # both | name_only | logo_only | none
+    "header_align": "left",         # left | center | right
+    "show_header_line": True,
+    "show_barcode": True,
+    "patient_layout": "classic_split",  # classic_split | boxed_grid | compact_banner | stacked_cards | minimal_clean | barcode_right
+    "consultant_position": "both",  # top | bottom | both
+    "consultant_align": "right",    # left | center | right
+}
+
+
+def get_report_layout_config() -> dict[str, Any]:
+    raw = get_app_setting("report_layout_config", "").strip()
+    if not raw:
+        return dict(DEFAULT_REPORT_LAYOUT)
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {**DEFAULT_REPORT_LAYOUT, **parsed}
+    except Exception:
+        pass
+    return dict(DEFAULT_REPORT_LAYOUT)
+
+
+def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
+    set_app_setting("report_layout_config", json.dumps(merged))
+    return merged.rowcount > 0
 
 
 def get_instance(sop_uid: str) -> dict[str, Any] | None:
@@ -1374,7 +1404,37 @@ def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
             "SELECT * FROM db_manager_security_logs ORDER BY id DESC LIMIT ?",
             (max(1, min(500, int(limit))),),
         ).fetchall()
-        return [dict(r) for r in rows].rowcount > 0
+        return [dict(r) for r in rows]
+
+
+DEFAULT_REPORT_LAYOUT: dict[str, Any] = {
+    "header_mode": "both",          # both | name_only | logo_only | none
+    "header_align": "left",         # left | center | right
+    "show_header_line": True,
+    "show_barcode": True,
+    "patient_layout": "classic_split",  # classic_split | boxed_grid | compact_banner | stacked_cards | minimal_clean | barcode_right
+    "consultant_position": "both",  # top | bottom | both
+    "consultant_align": "right",    # left | center | right
+}
+
+
+def get_report_layout_config() -> dict[str, Any]:
+    raw = get_app_setting("report_layout_config", "").strip()
+    if not raw:
+        return dict(DEFAULT_REPORT_LAYOUT)
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {**DEFAULT_REPORT_LAYOUT, **parsed}
+    except Exception:
+        pass
+    return dict(DEFAULT_REPORT_LAYOUT)
+
+
+def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
+    set_app_setting("report_layout_config", json.dumps(merged))
+    return merged.rowcount > 0
 
 
 def set_user_tutorial_skipped(user_id: int, skipped: bool) -> None:
@@ -1787,7 +1847,37 @@ def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
             "SELECT * FROM db_manager_security_logs ORDER BY id DESC LIMIT ?",
             (max(1, min(500, int(limit))),),
         ).fetchall()
-        return [dict(r) for r in rows].rowcount > 0
+        return [dict(r) for r in rows]
+
+
+DEFAULT_REPORT_LAYOUT: dict[str, Any] = {
+    "header_mode": "both",          # both | name_only | logo_only | none
+    "header_align": "left",         # left | center | right
+    "show_header_line": True,
+    "show_barcode": True,
+    "patient_layout": "classic_split",  # classic_split | boxed_grid | compact_banner | stacked_cards | minimal_clean | barcode_right
+    "consultant_position": "both",  # top | bottom | both
+    "consultant_align": "right",    # left | center | right
+}
+
+
+def get_report_layout_config() -> dict[str, Any]:
+    raw = get_app_setting("report_layout_config", "").strip()
+    if not raw:
+        return dict(DEFAULT_REPORT_LAYOUT)
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {**DEFAULT_REPORT_LAYOUT, **parsed}
+    except Exception:
+        pass
+    return dict(DEFAULT_REPORT_LAYOUT)
+
+
+def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
+    set_app_setting("report_layout_config", json.dumps(merged))
+    return merged.rowcount > 0
 
 
 # --- Messaging & Report Delivery Config (Email, Telegram, WhatsApp) ---
@@ -2129,3 +2219,33 @@ def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
             (max(1, min(500, int(limit))),),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+DEFAULT_REPORT_LAYOUT: dict[str, Any] = {
+    "header_mode": "both",          # both | name_only | logo_only | none
+    "header_align": "left",         # left | center | right
+    "show_header_line": True,
+    "show_barcode": True,
+    "patient_layout": "classic_split",  # classic_split | boxed_grid | compact_banner | stacked_cards | minimal_clean | barcode_right
+    "consultant_position": "both",  # top | bottom | both
+    "consultant_align": "right",    # left | center | right
+}
+
+
+def get_report_layout_config() -> dict[str, Any]:
+    raw = get_app_setting("report_layout_config", "").strip()
+    if not raw:
+        return dict(DEFAULT_REPORT_LAYOUT)
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {**DEFAULT_REPORT_LAYOUT, **parsed}
+    except Exception:
+        pass
+    return dict(DEFAULT_REPORT_LAYOUT)
+
+
+def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
+    set_app_setting("report_layout_config", json.dumps(merged))
+    return merged

@@ -80,6 +80,7 @@ function switchTab(tabName) {
   if (tabName === "network") loadStatus();
   if (tabName === "admin") loadAdminPanel();
   if (tabName === "masters") loadDiagnosisMasters();
+  if (tabName === "report-layout") loadReportLayout();
   if (tabName === "viewer") resizeCanvas();
 }
 
@@ -2132,13 +2133,89 @@ $("#btn-welcome-skip").addEventListener("click", async () => {
 });
 
 // --- Auth Gatekeeper ---
+// --- Settings Dropdown & PDF Report Layout Master ---
+$("#settings-menu-btn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#settings-menu-dropdown")?.classList.toggle("hidden");
+  $("#user-menu-dropdown")?.classList.add("hidden");
+});
+$$("#settings-menu-dropdown [data-settings-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $("#settings-menu-dropdown")?.classList.add("hidden");
+    switchTab(btn.dataset.settingsTab);
+  });
+});
+
+function updateReportLayoutPreview() {
+  const frame = $("#rl-preview-frame");
+  if (!frame) return;
+  const qs = new URLSearchParams({
+    header_mode: $("#rl-header-mode")?.value || "both",
+    header_align: $("#rl-header-align")?.value || "left",
+    show_header_line: $("#rl-header-line")?.checked ? "true" : "false",
+    show_barcode: $("#rl-show-barcode")?.checked ? "true" : "false",
+    patient_layout: $("#rl-patient-layout")?.value || "classic_split",
+    consultant_position: $("#rl-consultant-pos")?.value || "both",
+    consultant_align: $("#rl-consultant-align")?.value || "right",
+    _t: String(Date.now()),
+  });
+  frame.src = `/api/report-layout/preview.pdf?${qs.toString()}#toolbar=0&navpanes=0`;
+}
+
+async function loadReportLayout() {
+  try {
+    const data = await api("/api/report-layout");
+    const c = data.config || {};
+    if ($("#rl-header-mode")) $("#rl-header-mode").value = c.header_mode || "both";
+    if ($("#rl-header-align")) $("#rl-header-align").value = c.header_align || "left";
+    if ($("#rl-patient-layout")) $("#rl-patient-layout").value = c.patient_layout || "classic_split";
+    if ($("#rl-consultant-pos")) $("#rl-consultant-pos").value = c.consultant_position || "both";
+    if ($("#rl-consultant-align")) $("#rl-consultant-align").value = c.consultant_align || "right";
+    if ($("#rl-header-line")) $("#rl-header-line").checked = c.show_header_line !== false;
+    if ($("#rl-show-barcode")) $("#rl-show-barcode").checked = c.show_barcode !== false;
+    updateReportLayoutPreview();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+["#rl-header-mode", "#rl-header-align", "#rl-patient-layout", "#rl-consultant-pos", "#rl-consultant-align", "#rl-header-line", "#rl-show-barcode"].forEach((sel) => {
+  $(sel)?.addEventListener("change", updateReportLayoutPreview);
+});
+$("#btn-rl-refresh")?.addEventListener("click", updateReportLayoutPreview);
+
+$("#report-layout-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/report-layout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        header_mode: $("#rl-header-mode").value,
+        header_align: $("#rl-header-align").value,
+        show_header_line: $("#rl-header-line").checked,
+        show_barcode: $("#rl-show-barcode").checked,
+        patient_layout: $("#rl-patient-layout").value,
+        consultant_position: $("#rl-consultant-pos").value,
+        consultant_align: $("#rl-consultant-align").value,
+      }),
+    });
+    toast("PDF Report Layout Master saved.");
+    updateReportLayoutPreview();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
 // --- Header User Dropdown Menu ---
 $("#user-menu-btn")?.addEventListener("click", (e) => {
   e.stopPropagation();
   $("#user-menu-dropdown").classList.toggle("hidden");
+  $("#settings-menu-dropdown")?.classList.add("hidden");
 });
 document.addEventListener("click", () => {
   $("#user-menu-dropdown")?.classList.add("hidden");
+  $("#settings-menu-dropdown")?.classList.add("hidden");
 });
 
 function applyPermissions(user) {
@@ -2147,7 +2224,13 @@ function applyPermissions(user) {
   $("#current-user-pill").textContent = `${user.username}${user.is_admin ? " (Admin)" : ""}`;
 
   // Show/hide nav tabs by screen permission
-  const tabScreenMap = { studies: "worklist", viewer: "viewer", masters: "viewer", network: "network", logs: "logs", admin: "admin" };
+  const tabScreenMap = { studies: "worklist", viewer: "viewer", network: "network", admin: "admin" };
+  $$("#settings-menu-dropdown [data-settings-tab]").forEach((item) => {
+    const scr = item.dataset.screen;
+    item.classList.toggle("hidden", scr && !hasScreen(scr));
+  });
+  const anySettingsVisible = $$("#settings-menu-dropdown [data-settings-tab]").some((el) => !el.classList.contains("hidden"));
+  $("#settings-menu-wrap")?.classList.toggle("hidden", !anySettingsVisible);
   let firstAllowedTab = null;
   $$(".nav-step").forEach((btn) => {
     const scr = tabScreenMap[btn.dataset.tab];
