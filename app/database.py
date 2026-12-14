@@ -512,7 +512,7 @@ def list_available_databases() -> list[dict[str, Any]]:
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     db_bytes = raw_bytes
     extracted_dicoms = 0
@@ -524,13 +524,13 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
             if not db_member:
                 raise ValueError("ZIP archive does not contain a .db database file.")
             db_bytes = zf.read(db_member)
-            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            STORAGE_PATH.mkdir(parents=True, exist_ok=True)
             for name in zf.namelist():
                 if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
                     continue
                 rel = Path(name).relative_to("dicom")
-                dest_dcm = (STORAGE_DIR / rel).resolve()
-                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                dest_dcm = (STORAGE_PATH / rel).resolve()
+                if STORAGE_PATH.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_PATH.resolve():
                     continue
                 dest_dcm.parent.mkdir(parents=True, exist_ok=True)
                 if not dest_dcm.exists():
@@ -579,7 +579,7 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
 def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     if db_id:
         db_name, db_bytes = backup_database_by_id_bytes(db_id)
@@ -589,10 +589,10 @@ def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("database.db", db_bytes)
-        if STORAGE_DIR.exists():
-            for p in STORAGE_DIR.rglob("*"):
+        if STORAGE_PATH.exists():
+            for p in STORAGE_PATH.rglob("*"):
                 if p.is_file():
-                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    rel = p.relative_to(STORAGE_PATH).as_posix()
                     zf.write(p, arcname=f"dicom/{rel}")
 
     zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
@@ -1051,7 +1051,7 @@ def list_available_databases() -> list[dict[str, Any]]:
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     db_bytes = raw_bytes
     extracted_dicoms = 0
@@ -1063,13 +1063,13 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
             if not db_member:
                 raise ValueError("ZIP archive does not contain a .db database file.")
             db_bytes = zf.read(db_member)
-            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            STORAGE_PATH.mkdir(parents=True, exist_ok=True)
             for name in zf.namelist():
                 if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
                     continue
                 rel = Path(name).relative_to("dicom")
-                dest_dcm = (STORAGE_DIR / rel).resolve()
-                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                dest_dcm = (STORAGE_PATH / rel).resolve()
+                if STORAGE_PATH.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_PATH.resolve():
                     continue
                 dest_dcm.parent.mkdir(parents=True, exist_ok=True)
                 if not dest_dcm.exists():
@@ -1118,7 +1118,7 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
 def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     if db_id:
         db_name, db_bytes = backup_database_by_id_bytes(db_id)
@@ -1128,10 +1128,10 @@ def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("database.db", db_bytes)
-        if STORAGE_DIR.exists():
-            for p in STORAGE_DIR.rglob("*"):
+        if STORAGE_PATH.exists():
+            for p in STORAGE_PATH.rglob("*"):
                 if p.is_file():
-                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    rel = p.relative_to(STORAGE_PATH).as_posix()
                     zf.write(p, arcname=f"dicom/{rel}")
 
     zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
@@ -1429,7 +1429,7 @@ def list_available_databases() -> list[dict[str, Any]]:
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     db_bytes = raw_bytes
     extracted_dicoms = 0
@@ -1441,13 +1441,13 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
             if not db_member:
                 raise ValueError("ZIP archive does not contain a .db database file.")
             db_bytes = zf.read(db_member)
-            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            STORAGE_PATH.mkdir(parents=True, exist_ok=True)
             for name in zf.namelist():
                 if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
                     continue
                 rel = Path(name).relative_to("dicom")
-                dest_dcm = (STORAGE_DIR / rel).resolve()
-                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                dest_dcm = (STORAGE_PATH / rel).resolve()
+                if STORAGE_PATH.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_PATH.resolve():
                     continue
                 dest_dcm.parent.mkdir(parents=True, exist_ok=True)
                 if not dest_dcm.exists():
@@ -1496,7 +1496,7 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
 def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     if db_id:
         db_name, db_bytes = backup_database_by_id_bytes(db_id)
@@ -1506,10 +1506,10 @@ def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("database.db", db_bytes)
-        if STORAGE_DIR.exists():
-            for p in STORAGE_DIR.rglob("*"):
+        if STORAGE_PATH.exists():
+            for p in STORAGE_PATH.rglob("*"):
                 if p.is_file():
-                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    rel = p.relative_to(STORAGE_PATH).as_posix()
                     zf.write(p, arcname=f"dicom/{rel}")
 
     zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
@@ -1735,7 +1735,7 @@ def list_available_databases() -> list[dict[str, Any]]:
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     db_bytes = raw_bytes
     extracted_dicoms = 0
@@ -1747,13 +1747,13 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
             if not db_member:
                 raise ValueError("ZIP archive does not contain a .db database file.")
             db_bytes = zf.read(db_member)
-            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            STORAGE_PATH.mkdir(parents=True, exist_ok=True)
             for name in zf.namelist():
                 if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
                     continue
                 rel = Path(name).relative_to("dicom")
-                dest_dcm = (STORAGE_DIR / rel).resolve()
-                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                dest_dcm = (STORAGE_PATH / rel).resolve()
+                if STORAGE_PATH.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_PATH.resolve():
                     continue
                 dest_dcm.parent.mkdir(parents=True, exist_ok=True)
                 if not dest_dcm.exists():
@@ -1802,7 +1802,7 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
 def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     import io
     import zipfile
-    from app.config import STORAGE_DIR
+    from app.config import STORAGE_PATH
 
     if db_id:
         db_name, db_bytes = backup_database_by_id_bytes(db_id)
@@ -1812,10 +1812,10 @@ def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("database.db", db_bytes)
-        if STORAGE_DIR.exists():
-            for p in STORAGE_DIR.rglob("*"):
+        if STORAGE_PATH.exists():
+            for p in STORAGE_PATH.rglob("*"):
                 if p.is_file():
-                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    rel = p.relative_to(STORAGE_PATH).as_posix()
                     zf.write(p, arcname=f"dicom/{rel}")
 
     zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
