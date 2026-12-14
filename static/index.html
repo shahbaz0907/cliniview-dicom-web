@@ -113,10 +113,15 @@
 
     <div class="topbar-right">
       <div id="scp-pill" class="status-pill offline">SCP: ...</div>
-      <label class="btn btn-secondary btn-sm upload-btn" id="btn-upload-wrap">
-        + .DCM
-        <input type="file" id="dcm-upload-input" accept=".dcm,.dicom,application/dicom" multiple hidden />
-      </label>
+      <div class="user-menu-wrap" id="btn-upload-wrap">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-upload-menu">+ .DCM ▾</button>
+        <div class="user-menu-dropdown hidden" id="upload-menu-dropdown" style="min-width:230px;">
+          <button type="button" class="user-menu-item" id="btn-upload-single">📄 Single .DCM File</button>
+          <button type="button" class="user-menu-item" id="btn-upload-zip">🗜️ ZIP Archive (All Under 1 Patient)</button>
+        </div>
+        <input type="file" id="dcm-upload-single" accept=".dcm,.dicom,application/dicom" hidden />
+        <input type="file" id="dcm-upload-zip" accept=".zip,application/zip,application/x-zip-compressed" hidden />
+      </div>
       <button class="notif-pill hidden" id="notif-pill" title="View newly received studies">🔔 0</button>
       <div class="user-menu-wrap" id="user-menu-wrap">
         <button type="button" class="user-menu-btn" id="user-menu-btn">

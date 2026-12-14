@@ -830,18 +830,52 @@ async def upload_dicom_files(
     files: list[UploadFile] = File(...),
     user: dict[str, Any] = Depends(auth.require_permission(screen="worklist", right="create")),
 ):
+    import io
+    import zipfile
+
     imported = []
     errors = []
     for f in files:
         try:
             raw = await f.read()
-            import io
-
-            ds = pydicom.dcmread(io.BytesIO(raw), force=True)
-            if not hasattr(ds, "PixelData") and not hasattr(ds, "SOPClassUID"):
-                raise ValueError("Not a valid DICOM file")
-            info = ingest_dicom_dataset(ds, calling_ae="LOCAL_UPLOAD", source_ip="127.0.0.1")
-            imported.append(info)
+            fname = (f.filename or "").lower()
+            if fname.endswith(".zip") or zipfile.is_zipfile(io.BytesIO(raw)):
+                unified_uid = None
+                unified_pname = None
+                unified_pid = None
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    members = sorted(
+                        (
+                            m for m in zf.infolist()
+                            if not m.is_dir() and not m.filename.startswith("__MACOSX")
+                        ),
+                        key=lambda m: m.filename,
+                    )
+                    for m in members:
+                        try:
+                            m_bytes = zf.read(m.filename)
+                            ds = pydicom.dcmread(io.BytesIO(m_bytes), force=True)
+                            if not hasattr(ds, "PixelData") and not hasattr(ds, "SOPClassUID"):
+                                continue
+                            if unified_uid is None:
+                                unified_uid = str(getattr(ds, "StudyInstanceUID", "") or "").strip() or pydicom.uid.generate_uid()
+                                unified_pname = getattr(ds, "PatientName", None)
+                                unified_pid = getattr(ds, "PatientID", None)
+                            ds.StudyInstanceUID = unified_uid
+                            if unified_pname and not getattr(ds, "PatientName", None):
+                                ds.PatientName = unified_pname
+                            if unified_pid and not getattr(ds, "PatientID", None):
+                                ds.PatientID = unified_pid
+                            info = ingest_dicom_dataset(ds, calling_ae="LOCAL_ZIP_UPLOAD", source_ip="127.0.0.1")
+                            imported.append(info)
+                        except Exception as inner_exc:
+                            errors.append({"filename": m.filename, "error": str(inner_exc)})
+            else:
+                ds = pydicom.dcmread(io.BytesIO(raw), force=True)
+                if not hasattr(ds, "PixelData") and not hasattr(ds, "SOPClassUID"):
+                    raise ValueError("Not a valid DICOM file")
+                info = ingest_dicom_dataset(ds, calling_ae="LOCAL_UPLOAD", source_ip="127.0.0.1")
+                imported.append(info)
         except Exception as exc:
             errors.append({"filename": f.filename, "error": str(exc)})
     if imported:

@@ -539,18 +539,45 @@ $("#btn-page-next")?.addEventListener("click", () => {
   nav.addEventListener("mouseleave", () => { scrollDir = 0; });
 })();
 
-$("#dcm-upload-input").addEventListener("change", async (e) => {
-  const files = Array.from(e.target.files || []);
+async function uploadSelectedDicomFiles(fileList) {
+  const files = Array.from(fileList || []);
   if (!files.length) return;
   const fd = new FormData();
   files.forEach((f) => fd.append("files", f));
+  toast("Uploading & processing DICOM...");
   const res = await fetch("/api/studies/upload", { method: "POST", body: fd }).then((r) => r.json());
-  toast(`Imported ${res.imported?.length || 0} DICOM file(s).`);
-  e.target.value = "";
+  const count = res.imported?.length || 0;
+  toast(count ? `Imported ${count} DICOM image(s) under 1 patient study.` : "No valid DICOM files found.");
   await loadStudies();
   if (res.imported?.length) {
     openStudy(res.imported[0].study_instance_uid, true);
   }
+}
+
+$("#btn-upload-menu")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#upload-menu-dropdown")?.classList.toggle("hidden");
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#btn-upload-wrap")) {
+    $("#upload-menu-dropdown")?.classList.add("hidden");
+  }
+});
+$("#btn-upload-single")?.addEventListener("click", () => {
+  $("#upload-menu-dropdown")?.classList.add("hidden");
+  $("#dcm-upload-single")?.click();
+});
+$("#btn-upload-zip")?.addEventListener("click", () => {
+  $("#upload-menu-dropdown")?.classList.add("hidden");
+  $("#dcm-upload-zip")?.click();
+});
+$("#dcm-upload-single")?.addEventListener("change", async (e) => {
+  await uploadSelectedDicomFiles(e.target.files);
+  e.target.value = "";
+});
+$("#dcm-upload-zip")?.addEventListener("change", async (e) => {
+  await uploadSelectedDicomFiles(e.target.files);
+  e.target.value = "";
 });
 
 // --- Open Study & Viewer ---
