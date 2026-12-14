@@ -142,6 +142,26 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS db_manager_security_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                event TEXT NOT NULL,
+                ip_address TEXT DEFAULT '',
+                details TEXT DEFAULT ''
+            );
+
+            CREATE TRIGGER IF NOT EXISTS trg_dbm_sec_logs_no_update
+            BEFORE UPDATE ON db_manager_security_logs
+            BEGIN
+                SELECT RAISE(ABORT, 'DB Manager security logs are immutable and cannot be updated');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_dbm_sec_logs_no_delete
+            BEFORE DELETE ON db_manager_security_logs
+            BEGIN
+                SELECT RAISE(ABORT, 'DB Manager security logs are immutable and cannot be deleted');
+            END;
             """
         )
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
@@ -713,7 +733,42 @@ def verify_db_manager_master_password(password: str) -> bool:
 def set_db_manager_master_password(new_password: str) -> None:
     if len(new_password) < 6:
         raise ValueError("Master password must be at least 6 characters.")
-    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password)).rowcount > 0
+    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password))
+
+
+def delete_database_by_id(db_id: str) -> str:
+    if not db_id or db_id == "__default__":
+        raise ValueError("The default primary database cannot be deleted.")
+    safe_name = Path(db_id).name
+    target = (DATABASES_DIR / safe_name).resolve()
+    if DATABASES_DIR.resolve() not in target.parents:
+        raise ValueError("Invalid database path.")
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    if target == get_active_db_path().resolve():
+        raise ValueError("Cannot delete the currently active database. Switch to another database first.")
+    target.unlink()
+    return safe_name
+
+
+def add_dbm_security_log(event: str, ip_address: str = "", details: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO db_manager_security_logs (timestamp, event, ip_address, details)
+            VALUES (?, ?, ?, ?)
+            """,
+            (_utc_now(), event, ip_address, details),
+        )
+
+
+def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM db_manager_security_logs ORDER BY id DESC LIMIT ?",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return [dict(r) for r in rows].rowcount > 0
 
 
 def get_instance(sop_uid: str) -> dict[str, Any] | None:
@@ -1252,7 +1307,42 @@ def verify_db_manager_master_password(password: str) -> bool:
 def set_db_manager_master_password(new_password: str) -> None:
     if len(new_password) < 6:
         raise ValueError("Master password must be at least 6 characters.")
-    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password)).rowcount > 0
+    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password))
+
+
+def delete_database_by_id(db_id: str) -> str:
+    if not db_id or db_id == "__default__":
+        raise ValueError("The default primary database cannot be deleted.")
+    safe_name = Path(db_id).name
+    target = (DATABASES_DIR / safe_name).resolve()
+    if DATABASES_DIR.resolve() not in target.parents:
+        raise ValueError("Invalid database path.")
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    if target == get_active_db_path().resolve():
+        raise ValueError("Cannot delete the currently active database. Switch to another database first.")
+    target.unlink()
+    return safe_name
+
+
+def add_dbm_security_log(event: str, ip_address: str = "", details: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO db_manager_security_logs (timestamp, event, ip_address, details)
+            VALUES (?, ?, ?, ?)
+            """,
+            (_utc_now(), event, ip_address, details),
+        )
+
+
+def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM db_manager_security_logs ORDER BY id DESC LIMIT ?",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return [dict(r) for r in rows].rowcount > 0
 
 
 def set_user_tutorial_skipped(user_id: int, skipped: bool) -> None:
@@ -1630,7 +1720,42 @@ def verify_db_manager_master_password(password: str) -> bool:
 def set_db_manager_master_password(new_password: str) -> None:
     if len(new_password) < 6:
         raise ValueError("Master password must be at least 6 characters.")
-    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password)).rowcount > 0
+    set_app_setting("db_manager_master_hash", _hash_master_secret(new_password))
+
+
+def delete_database_by_id(db_id: str) -> str:
+    if not db_id or db_id == "__default__":
+        raise ValueError("The default primary database cannot be deleted.")
+    safe_name = Path(db_id).name
+    target = (DATABASES_DIR / safe_name).resolve()
+    if DATABASES_DIR.resolve() not in target.parents:
+        raise ValueError("Invalid database path.")
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    if target == get_active_db_path().resolve():
+        raise ValueError("Cannot delete the currently active database. Switch to another database first.")
+    target.unlink()
+    return safe_name
+
+
+def add_dbm_security_log(event: str, ip_address: str = "", details: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO db_manager_security_logs (timestamp, event, ip_address, details)
+            VALUES (?, ?, ?, ?)
+            """,
+            (_utc_now(), event, ip_address, details),
+        )
+
+
+def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM db_manager_security_logs ORDER BY id DESC LIMIT ?",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return [dict(r) for r in rows].rowcount > 0
 
 
 # --- Messaging & Report Delivery Config (Email, Telegram, WhatsApp) ---
@@ -1937,3 +2062,38 @@ def set_db_manager_master_password(new_password: str) -> None:
     if len(new_password) < 6:
         raise ValueError("Master password must be at least 6 characters.")
     set_app_setting("db_manager_master_hash", _hash_master_secret(new_password))
+
+
+def delete_database_by_id(db_id: str) -> str:
+    if not db_id or db_id == "__default__":
+        raise ValueError("The default primary database cannot be deleted.")
+    safe_name = Path(db_id).name
+    target = (DATABASES_DIR / safe_name).resolve()
+    if DATABASES_DIR.resolve() not in target.parents:
+        raise ValueError("Invalid database path.")
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError("Selected database not found.")
+    if target == get_active_db_path().resolve():
+        raise ValueError("Cannot delete the currently active database. Switch to another database first.")
+    target.unlink()
+    return safe_name
+
+
+def add_dbm_security_log(event: str, ip_address: str = "", details: str = "") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO db_manager_security_logs (timestamp, event, ip_address, details)
+            VALUES (?, ?, ?, ?)
+            """,
+            (_utc_now(), event, ip_address, details),
+        )
+
+
+def list_dbm_security_logs(limit: int = 100) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM db_manager_security_logs ORDER BY id DESC LIMIT ?",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return [dict(r) for r in rows]

@@ -1485,16 +1485,42 @@ async def db_manager_import(request: Request, file: UploadFile = File(...)):
     return {"ok": True, "database": info}
 
 
+@app.post("/api/db-manager/delete/{db_id}")
+def db_manager_delete_db(db_id: str, payload: DBManagerAuthPayload, request: Request):
+    _require_db_manager_auth(request)
+    ip = request.client.host if request.client else ""
+    if not db.verify_db_manager_master_password(payload.master_password):
+        db.add_dbm_security_log("DBM_DELETE_DENIED", ip, f"Invalid master password when deleting '{db_id}'")
+        raise HTTPException(status_code=401, detail="Invalid master password")
+    try:
+        deleted_name = db.delete_database_by_id(db_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.add_dbm_security_log("DBM_DB_DELETED", ip, f"Deleted database '{deleted_name}' via /db_manager")
+    db.add_auth_log("db_manager", "DBM_DB_DELETED", ip, f"Deleted database '{deleted_name}' via /db_manager")
+    return {"ok": True, "deleted": deleted_name}
+
+
+@app.get("/api/db-manager/security-logs")
+def db_manager_security_logs(request: Request):
+    _require_db_manager_auth(request)
+    return {"logs": db.list_dbm_security_logs(100)}
+
+
 @app.post("/api/db-manager/password")
 def db_manager_change_password(payload: DBManagerPasswordPayload, request: Request):
     _require_db_manager_auth(request)
+    ip = request.client.host if request.client else ""
     if not db.verify_db_manager_master_password(payload.current_password):
+        db.add_dbm_security_log("DBM_PASSWORD_CHANGE_DENIED", ip, "Incorrect current master password attempt")
         raise HTTPException(status_code=401, detail="Current master password is incorrect")
     try:
         db.set_db_manager_master_password(payload.new_password)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    ip = request.client.host if request.client else ""
+    db.add_dbm_security_log("DBM_PASSWORD_CHANGED", ip, "Updated /db_manager master password")
     db.add_auth_log("db_manager", "DBM_PASSWORD_CHANGED", ip, "Updated /db_manager master password")
     return {"ok": True}
 

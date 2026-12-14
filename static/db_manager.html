@@ -127,6 +127,48 @@
           </form>
         </div>
       </div>
+
+      <div class="dbm-card" style="margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <div>
+            <h2 style="margin:0;font-size:17px;">Immutable Password &amp; Security Audit Logs</h2>
+            <p class="muted" style="margin:2px 0 0;font-size:12px;">Append-only record of every Master Password change and Database deletion (locked against update or delete).</p>
+          </div>
+          <button id="btn-dbm-sec-refresh" class="btn btn-secondary btn-sm">Refresh Logs</button>
+        </div>
+        <div class="dbm-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Timestamp (UTC)</th>
+                <th>Event</th>
+                <th>IP Address</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="dbm-sec-logs-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Password-Protected Delete Confirmation Modal -->
+  <div id="dbm-del-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;z-index:1000;padding:16px;">
+    <div class="dbm-card" style="max-width:420px;width:100%;margin:0;">
+      <h2 style="margin-top:0;font-size:18px;color:#f87171;">Confirm Database Delete</h2>
+      <p class="muted" style="font-size:13px;">Enter the DB Manager Master Password to permanently delete <strong id="dbm-del-target-name"></strong>.</p>
+      <form id="dbm-del-form" class="meta-form">
+        <input type="hidden" id="dbm-del-id" />
+        <label>Master Password
+          <input type="password" id="dbm-del-pw" required placeholder="Enter master password" />
+        </label>
+        <div id="dbm-del-err" class="dbm-msg dbm-err hidden"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+          <button type="button" id="btn-dbm-del-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm">Delete Database</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -159,13 +201,38 @@
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <a href="/api/db-manager/backup-full/${encodeURIComponent(d.id)}" class="btn btn-primary btn-sm">Full (.zip + Images)</a>
               <a href="/api/db-manager/backup/${encodeURIComponent(d.id)}" class="btn btn-secondary btn-sm">DB Only (.db)</a>
+              ${!d.is_active && d.id !== "__default__" ? `<button type="button" class="btn btn-danger btn-sm btn-dbm-del">Delete</button>` : ""}
             </div>
           </td>
         `;
+        tr.querySelector(".btn-dbm-del")?.addEventListener("click", () => {
+          $("#dbm-del-id").value = d.id;
+          $("#dbm-del-target-name").textContent = d.name;
+          $("#dbm-del-pw").value = "";
+          $("#dbm-del-err").classList.add("hidden");
+          $("#dbm-del-modal").classList.remove("hidden");
+          $("#dbm-del-pw").focus();
+        });
         tbody.appendChild(tr);
       });
+      await loadSecurityLogs();
       showConsole(true);
       return true;
+    }
+
+    async function loadSecurityLogs() {
+      const res = await fetch("/api/db-manager/security-logs");
+      if (!res.ok) return;
+      const data = await res.json();
+      const tbody = $("#dbm-sec-logs-tbody");
+      tbody.innerHTML = (data.logs || []).map((l) => `
+        <tr>
+          <td>${l.timestamp}</td>
+          <td><span class="badge ${l.event.includes("DENIED") ? "badge-err" : "badge-ok"}">${l.event}</span></td>
+          <td>${l.ip_address || "-"}</td>
+          <td>${l.details || "-"}</td>
+        </tr>
+      `).join("") || '<tr><td colspan="4" class="muted">No security events recorded yet.</td></tr>';
     }
 
     $("#dbm-auth-form").addEventListener("submit", async (e) => {
@@ -235,6 +302,33 @@
       msg.textContent = "Master password updated successfully.";
       $("#dbm-cur-pw").value = "";
       $("#dbm-new-pw").value = "";
+      loadSecurityLogs();
+    });
+
+    $("#btn-dbm-sec-refresh")?.addEventListener("click", loadSecurityLogs);
+    $("#btn-dbm-del-cancel")?.addEventListener("click", () => $("#dbm-del-modal").classList.add("hidden"));
+    $("#dbm-del-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $("#dbm-del-err");
+      err.classList.add("hidden");
+      const dbId = $("#dbm-del-id").value;
+      const res = await fetch(`/api/db-manager/delete/${encodeURIComponent(dbId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ master_password: $("#dbm-del-pw").value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        err.textContent = data.detail || "Delete failed";
+        err.classList.remove("hidden");
+        loadSecurityLogs();
+        return;
+      }
+      $("#dbm-del-modal").classList.add("hidden");
+      const listMsg = $("#dbm-list-msg");
+      listMsg.className = "dbm-msg dbm-ok";
+      listMsg.textContent = `Deleted database '${data.deleted}'.`;
+      loadDBList();
     });
 
     loadDBList();
