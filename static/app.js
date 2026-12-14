@@ -1326,12 +1326,14 @@ $("#rte-weight")?.addEventListener("change", (e) => {
   }
 });
 
-// Make #notes-editor-modal draggable by its header
+// Make #notes-editor-modal draggable by its header AND resizable from all edges/corners
 (() => {
   const modal = $("#notes-editor-modal");
   const hdr = $("#notes-modal-header");
   if (!modal || !hdr) return;
   let dragging = false, startX = 0, startY = 0, origL = 0, origT = 0;
+  let resizingDir = "", origW = 0, origH = 0;
+
   hdr.addEventListener("mousedown", (e) => {
     if (e.target.closest("button")) return;
     dragging = true;
@@ -1344,12 +1346,57 @@ $("#rte-weight")?.addEventListener("change", (e) => {
     startX = e.clientX;
     startY = e.clientY;
   });
-  window.addEventListener("mousemove", (e) => {
-    if (!dragging) return;
-    modal.style.left = `${Math.max(0, origL + (e.clientX - startX))}px`;
-    modal.style.top = `${Math.max(0, origT + (e.clientY - startY))}px`;
+
+  modal.querySelectorAll(".resize-handle").forEach((rh) => {
+    rh.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      resizingDir = rh.dataset.resize || "";
+      const rect = modal.getBoundingClientRect();
+      modal.style.transform = "none";
+      modal.style.left = `${rect.left}px`;
+      modal.style.top = `${rect.top}px`;
+      modal.style.width = `${rect.width}px`;
+      modal.style.height = `${rect.height}px`;
+      origL = rect.left;
+      origT = rect.top;
+      origW = rect.width;
+      origH = rect.height;
+      startX = e.clientX;
+      startY = e.clientY;
+    });
   });
-  window.addEventListener("mouseup", () => { dragging = false; });
+
+  window.addEventListener("mousemove", (e) => {
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (dragging) {
+      modal.style.left = `${Math.max(0, origL + dx)}px`;
+      modal.style.top = `${Math.max(0, origT + dy)}px`;
+    } else if (resizingDir) {
+      let newW = origW, newH = origH, newL = origL, newT = origT;
+      if (resizingDir.includes("e")) newW = Math.max(360, Math.min(window.innerWidth - origL - 8, origW + dx));
+      if (resizingDir.includes("s")) newH = Math.max(280, Math.min(window.innerHeight - origT - 8, origH + dy));
+      if (resizingDir.includes("w")) {
+        const w = Math.max(360, origW - dx);
+        newL = origL + (origW - w);
+        if (newL >= 4) { newW = w; } else { newL = 4; newW = origL + origW - 4; }
+      }
+      if (resizingDir.includes("n")) {
+        const h = Math.max(280, origH - dy);
+        newT = origT + (origH - h);
+        if (newT >= 4) { newH = h; } else { newT = 4; newH = origT + origH - 4; }
+      }
+      modal.style.width = `${newW}px`;
+      modal.style.height = `${newH}px`;
+      modal.style.left = `${newL}px`;
+      modal.style.top = `${newT}px`;
+    }
+  });
+  window.addEventListener("mouseup", () => {
+    dragging = false;
+    resizingDir = "";
+  });
 })();
 
 $("#select-diagnosis-master")?.addEventListener("change", (e) => {

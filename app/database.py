@@ -190,6 +190,38 @@ def init_db() -> None:
                 ),
             )
 
+        # Auto-seed Odoo / bundled diagnosis masters (non-overwriting: only inserts missing names)
+        try:
+            import csv
+            from app.config import BASE_DIR
+
+            seed_csv = BASE_DIR / "data" / "default_diagnosis_masters.csv"
+            if seed_csv.exists():
+                existing = {
+                    str(r["name"] or "").strip().lower()
+                    for r in conn.execute("SELECT name FROM diagnosis_masters").fetchall()
+                }
+                now_seed = _utc_now()
+                with seed_csv.open("r", encoding="utf-8-sig", newline="") as sf:
+                    reader = csv.DictReader(sf)
+                    for row in reader:
+                        nm = str(row.get("Diagnosis Name") or "").strip()
+                        if not nm or nm.lower() in existing:
+                            continue
+                        mod = str(row.get("Modality") or "ALL").strip().upper() or "ALL"
+                        tpl = str(row.get("Template") or nm)
+                        act = 1 if str(row.get("Active") or "1").strip() in ("1", "True", "true", "yes") else 0
+                        conn.execute(
+                            """
+                            INSERT INTO diagnosis_masters (name, modality_type, template_text, is_active, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                            """,
+                            (nm, mod, tpl, act, now_seed, now_seed),
+                        )
+                        existing.add(nm.lower())
+        except Exception:
+            pass
+
 
 @contextmanager
 def get_conn():
