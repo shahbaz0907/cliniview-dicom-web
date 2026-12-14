@@ -510,8 +510,36 @@ def list_available_databases() -> list[dict[str, Any]]:
 
 
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
-    if not raw_bytes.startswith(b"SQLite format 3\x00"):
-        raise ValueError("Invalid SQLite database file (.db required).")
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    db_bytes = raw_bytes
+    extracted_dicoms = 0
+    path_remap: dict[str, str] = {}
+
+    if filename.lower().endswith(".zip") or zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            db_member = next((n for n in zf.namelist() if n.lower().endswith(".db")), None)
+            if not db_member:
+                raise ValueError("ZIP archive does not contain a .db database file.")
+            db_bytes = zf.read(db_member)
+            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            for name in zf.namelist():
+                if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
+                    continue
+                rel = Path(name).relative_to("dicom")
+                dest_dcm = (STORAGE_DIR / rel).resolve()
+                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                    continue
+                dest_dcm.parent.mkdir(parents=True, exist_ok=True)
+                if not dest_dcm.exists():
+                    dest_dcm.write_bytes(zf.read(name))
+                path_remap[rel.as_posix()] = str(dest_dcm)
+                extracted_dicoms += 1
+
+    if not db_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db or full backup .zip required).")
 
     DATABASES_DIR.mkdir(parents=True, exist_ok=True)
     stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
@@ -522,11 +550,19 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
         dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
         counter += 1
 
-    dest.write_bytes(raw_bytes)
-    # Validate readability
+    dest.write_bytes(db_bytes)
     try:
         c = sqlite3.connect(str(dest))
         c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        if path_remap:
+            rows = c.execute("SELECT sop_instance_uid, file_path FROM instances").fetchall()
+            for sop_uid, old_fp in rows:
+                norm = str(old_fp or "").replace("\\", "/")
+                for rel_key, new_fp in path_remap.items():
+                    if norm.endswith(rel_key):
+                        c.execute("UPDATE instances SET file_path = ? WHERE sop_instance_uid = ?", (new_fp, sop_uid))
+                        break
+            c.commit()
         c.close()
     except Exception as exc:
         dest.unlink(missing_ok=True)
@@ -535,8 +571,32 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     return {
         "id": dest.name,
         "name": dest.name,
-        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+        "size_kb": round(len(db_bytes) / 1024.0, 1),
+        "images_restored": extracted_dicoms,
     }
+
+
+def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    if db_id:
+        db_name, db_bytes = backup_database_by_id_bytes(db_id)
+    else:
+        db_name, db_bytes = backup_active_database_bytes()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("database.db", db_bytes)
+        if STORAGE_DIR.exists():
+            for p in STORAGE_DIR.rglob("*"):
+                if p.is_file():
+                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    zf.write(p, arcname=f"dicom/{rel}")
+
+    zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
+    return zip_name, buf.getvalue()
 
 
 def switch_database(db_id: str) -> Path:
@@ -989,8 +1049,36 @@ def list_available_databases() -> list[dict[str, Any]]:
 
 
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
-    if not raw_bytes.startswith(b"SQLite format 3\x00"):
-        raise ValueError("Invalid SQLite database file (.db required).")
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    db_bytes = raw_bytes
+    extracted_dicoms = 0
+    path_remap: dict[str, str] = {}
+
+    if filename.lower().endswith(".zip") or zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            db_member = next((n for n in zf.namelist() if n.lower().endswith(".db")), None)
+            if not db_member:
+                raise ValueError("ZIP archive does not contain a .db database file.")
+            db_bytes = zf.read(db_member)
+            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            for name in zf.namelist():
+                if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
+                    continue
+                rel = Path(name).relative_to("dicom")
+                dest_dcm = (STORAGE_DIR / rel).resolve()
+                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                    continue
+                dest_dcm.parent.mkdir(parents=True, exist_ok=True)
+                if not dest_dcm.exists():
+                    dest_dcm.write_bytes(zf.read(name))
+                path_remap[rel.as_posix()] = str(dest_dcm)
+                extracted_dicoms += 1
+
+    if not db_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db or full backup .zip required).")
 
     DATABASES_DIR.mkdir(parents=True, exist_ok=True)
     stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
@@ -1001,11 +1089,19 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
         dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
         counter += 1
 
-    dest.write_bytes(raw_bytes)
-    # Validate readability
+    dest.write_bytes(db_bytes)
     try:
         c = sqlite3.connect(str(dest))
         c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        if path_remap:
+            rows = c.execute("SELECT sop_instance_uid, file_path FROM instances").fetchall()
+            for sop_uid, old_fp in rows:
+                norm = str(old_fp or "").replace("\\", "/")
+                for rel_key, new_fp in path_remap.items():
+                    if norm.endswith(rel_key):
+                        c.execute("UPDATE instances SET file_path = ? WHERE sop_instance_uid = ?", (new_fp, sop_uid))
+                        break
+            c.commit()
         c.close()
     except Exception as exc:
         dest.unlink(missing_ok=True)
@@ -1014,8 +1110,32 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     return {
         "id": dest.name,
         "name": dest.name,
-        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+        "size_kb": round(len(db_bytes) / 1024.0, 1),
+        "images_restored": extracted_dicoms,
     }
+
+
+def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    if db_id:
+        db_name, db_bytes = backup_database_by_id_bytes(db_id)
+    else:
+        db_name, db_bytes = backup_active_database_bytes()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("database.db", db_bytes)
+        if STORAGE_DIR.exists():
+            for p in STORAGE_DIR.rglob("*"):
+                if p.is_file():
+                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    zf.write(p, arcname=f"dicom/{rel}")
+
+    zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
+    return zip_name, buf.getvalue()
 
 
 def switch_database(db_id: str) -> Path:
@@ -1307,8 +1427,36 @@ def list_available_databases() -> list[dict[str, Any]]:
 
 
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
-    if not raw_bytes.startswith(b"SQLite format 3\x00"):
-        raise ValueError("Invalid SQLite database file (.db required).")
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    db_bytes = raw_bytes
+    extracted_dicoms = 0
+    path_remap: dict[str, str] = {}
+
+    if filename.lower().endswith(".zip") or zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            db_member = next((n for n in zf.namelist() if n.lower().endswith(".db")), None)
+            if not db_member:
+                raise ValueError("ZIP archive does not contain a .db database file.")
+            db_bytes = zf.read(db_member)
+            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            for name in zf.namelist():
+                if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
+                    continue
+                rel = Path(name).relative_to("dicom")
+                dest_dcm = (STORAGE_DIR / rel).resolve()
+                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                    continue
+                dest_dcm.parent.mkdir(parents=True, exist_ok=True)
+                if not dest_dcm.exists():
+                    dest_dcm.write_bytes(zf.read(name))
+                path_remap[rel.as_posix()] = str(dest_dcm)
+                extracted_dicoms += 1
+
+    if not db_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db or full backup .zip required).")
 
     DATABASES_DIR.mkdir(parents=True, exist_ok=True)
     stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
@@ -1319,11 +1467,19 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
         dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
         counter += 1
 
-    dest.write_bytes(raw_bytes)
-    # Validate readability
+    dest.write_bytes(db_bytes)
     try:
         c = sqlite3.connect(str(dest))
         c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        if path_remap:
+            rows = c.execute("SELECT sop_instance_uid, file_path FROM instances").fetchall()
+            for sop_uid, old_fp in rows:
+                norm = str(old_fp or "").replace("\\", "/")
+                for rel_key, new_fp in path_remap.items():
+                    if norm.endswith(rel_key):
+                        c.execute("UPDATE instances SET file_path = ? WHERE sop_instance_uid = ?", (new_fp, sop_uid))
+                        break
+            c.commit()
         c.close()
     except Exception as exc:
         dest.unlink(missing_ok=True)
@@ -1332,8 +1488,32 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     return {
         "id": dest.name,
         "name": dest.name,
-        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+        "size_kb": round(len(db_bytes) / 1024.0, 1),
+        "images_restored": extracted_dicoms,
     }
+
+
+def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    if db_id:
+        db_name, db_bytes = backup_database_by_id_bytes(db_id)
+    else:
+        db_name, db_bytes = backup_active_database_bytes()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("database.db", db_bytes)
+        if STORAGE_DIR.exists():
+            for p in STORAGE_DIR.rglob("*"):
+                if p.is_file():
+                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    zf.write(p, arcname=f"dicom/{rel}")
+
+    zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
+    return zip_name, buf.getvalue()
 
 
 def switch_database(db_id: str) -> Path:
@@ -1553,8 +1733,36 @@ def list_available_databases() -> list[dict[str, Any]]:
 
 
 def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
-    if not raw_bytes.startswith(b"SQLite format 3\x00"):
-        raise ValueError("Invalid SQLite database file (.db required).")
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    db_bytes = raw_bytes
+    extracted_dicoms = 0
+    path_remap: dict[str, str] = {}
+
+    if filename.lower().endswith(".zip") or zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            db_member = next((n for n in zf.namelist() if n.lower().endswith(".db")), None)
+            if not db_member:
+                raise ValueError("ZIP archive does not contain a .db database file.")
+            db_bytes = zf.read(db_member)
+            STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+            for name in zf.namelist():
+                if name == db_member or name.endswith("/") or not name.lower().startswith("dicom/"):
+                    continue
+                rel = Path(name).relative_to("dicom")
+                dest_dcm = (STORAGE_DIR / rel).resolve()
+                if STORAGE_DIR.resolve() not in dest_dcm.parents and dest_dcm != STORAGE_DIR.resolve():
+                    continue
+                dest_dcm.parent.mkdir(parents=True, exist_ok=True)
+                if not dest_dcm.exists():
+                    dest_dcm.write_bytes(zf.read(name))
+                path_remap[rel.as_posix()] = str(dest_dcm)
+                extracted_dicoms += 1
+
+    if not db_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Invalid SQLite database file (.db or full backup .zip required).")
 
     DATABASES_DIR.mkdir(parents=True, exist_ok=True)
     stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in Path(filename).stem).strip("_") or "imported_db"
@@ -1565,11 +1773,19 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
         dest = (DATABASES_DIR / f"{stem}_{counter}.db").resolve()
         counter += 1
 
-    dest.write_bytes(raw_bytes)
-    # Validate readability
+    dest.write_bytes(db_bytes)
     try:
         c = sqlite3.connect(str(dest))
         c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        if path_remap:
+            rows = c.execute("SELECT sop_instance_uid, file_path FROM instances").fetchall()
+            for sop_uid, old_fp in rows:
+                norm = str(old_fp or "").replace("\\", "/")
+                for rel_key, new_fp in path_remap.items():
+                    if norm.endswith(rel_key):
+                        c.execute("UPDATE instances SET file_path = ? WHERE sop_instance_uid = ?", (new_fp, sop_uid))
+                        break
+            c.commit()
         c.close()
     except Exception as exc:
         dest.unlink(missing_ok=True)
@@ -1578,8 +1794,32 @@ def import_database_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     return {
         "id": dest.name,
         "name": dest.name,
-        "size_kb": round(len(raw_bytes) / 1024.0, 1),
+        "size_kb": round(len(db_bytes) / 1024.0, 1),
+        "images_restored": extracted_dicoms,
     }
+
+
+def backup_full_package_bytes(db_id: str | None = None) -> tuple[str, bytes]:
+    import io
+    import zipfile
+    from app.config import STORAGE_DIR
+
+    if db_id:
+        db_name, db_bytes = backup_database_by_id_bytes(db_id)
+    else:
+        db_name, db_bytes = backup_active_database_bytes()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("database.db", db_bytes)
+        if STORAGE_DIR.exists():
+            for p in STORAGE_DIR.rglob("*"):
+                if p.is_file():
+                    rel = p.relative_to(STORAGE_DIR).as_posix()
+                    zf.write(p, arcname=f"dicom/{rel}")
+
+    zip_name = f"{Path(db_name).stem}_FULL_WITH_IMAGES.zip"
+    return zip_name, buf.getvalue()
 
 
 def switch_database(db_id: str) -> Path:

@@ -2224,5 +2224,12 @@ async function checkSession() {
   showLogin();
 }
 
+$("#btn-license-corner")?.addEventListener("click", () => {
+  $("#license-info-modal")?.classList.remove("hidden");
+});
+$("#btn-license-close")?.addEventListener("click", () => {
+  $("#license-info-modal")?.classList.add("hidden");
+});
+
 // Init
 checkSession();

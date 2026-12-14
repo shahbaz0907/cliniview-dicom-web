@@ -104,10 +104,10 @@
           <h2 style="margin-top:0;font-size:17px;">Import Backup Database (.db)</h2>
           <p class="muted" style="font-size:13px;">Imported files are stored side-by-side without overwriting or overlapping any existing database.</p>
           <form id="dbm-import-form" class="meta-form">
-            <label>Select SQLite Backup File (.db)
-              <input type="file" id="dbm-import-file" accept=".db,.sqlite,.sqlite3" required />
+            <label>Select Backup File (.db or Full .zip with Images)
+              <input type="file" id="dbm-import-file" accept=".db,.sqlite,.sqlite3,.zip" required />
             </label>
-            <button type="submit" class="btn btn-primary" style="margin-top:8px;">Import Non-Overlapping DB</button>
+            <button type="submit" class="btn btn-primary" style="margin-top:8px;">Import Non-Overlapping Backup</button>
             <div id="dbm-import-msg" class="dbm-msg"></div>
           </form>
         </div>
@@ -155,7 +155,12 @@
           <td>${d.size_kb} KB</td>
           <td>${d.modified_at}</td>
           <td><span class="badge ${d.is_active ? "badge-ok" : ""}">${d.is_active ? "Active" : "Available"}</span></td>
-          <td><a href="/api/db-manager/backup/${encodeURIComponent(d.id)}" class="btn btn-primary btn-sm">Download Backup</a></td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <a href="/api/db-manager/backup-full/${encodeURIComponent(d.id)}" class="btn btn-primary btn-sm">Full (.zip + Images)</a>
+              <a href="/api/db-manager/backup/${encodeURIComponent(d.id)}" class="btn btn-secondary btn-sm">DB Only (.db)</a>
+            </div>
+          </td>
         `;
         tbody.appendChild(tr);
       });

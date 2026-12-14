@@ -64,6 +64,9 @@
         <div style="text-align:center;margin-top:6px;">
           <a href="/db_manager" style="color:#38bdf8;font-size:12.5px;font-weight:600;text-decoration:none;">🗄️ Manage DB</a>
         </div>
+        <div style="text-align:center;margin-top:8px;font-size:11px;color:#8b9bb0;">
+          Licensed Proprietary Software &copy; 2026 <strong>Shahbaz Abidali</strong> &middot; All Rights Reserved
+        </div>
       </div>
     </div>
   </div>
@@ -600,10 +603,11 @@
         <h2 style="margin-top:0;">Database Backup, Import &amp; Switching</h2>
         <p class="muted" style="margin-bottom:12px;">Download a backup of the active database, import a backup file (never overwrites existing databases), or switch between databases (switching requires re-login).</p>
         <div class="btn-row" style="margin-bottom:12px;">
-          <a class="btn btn-primary" href="/api/admin/db/backup" target="_blank">⬇ Download DB Backup (.db)</a>
+          <a class="btn btn-primary" href="/api/admin/db/backup-full" target="_blank">⬇ Full Backup (DB + Images .zip)</a>
+          <a class="btn btn-secondary" href="/api/admin/db/backup" target="_blank">⬇ DB Only (.db)</a>
           <label class="btn btn-secondary upload-btn">
-            ⬆ Import Database (.db)
-            <input type="file" id="db-import-input" accept=".db,.sqlite,.sqlite3" hidden />
+            ⬆ Import Backup (.db / .zip)
+            <input type="file" id="db-import-input" accept=".db,.sqlite,.sqlite3,.zip" hidden />
           </label>
         </div>
         <table class="data-table">
@@ -889,6 +893,25 @@
           <button type="button" class="btn btn-secondary btn-sm" id="tour-skip">Skip Tour</button>
           <button type="button" class="btn btn-primary btn-sm" id="tour-next">Next →</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" id="btn-license-corner" class="license-corner-badge" title="View Software License">
+    &copy; Shahbaz Abidali &bull; Licensed
+  </button>
+
+  <div id="license-info-modal" class="modal hidden">
+    <div class="modal-card" style="max-width:460px;">
+      <h2 style="margin-top:0;">Proprietary Software License</h2>
+      <p class="muted" style="line-height:1.6;">
+        <strong>CliniView DICOM Web</strong> is the exclusive proprietary licensed software of <strong>Shahbaz Abidali</strong> (&copy; 2026 All Rights Reserved).
+      </p>
+      <p class="muted" style="line-height:1.6;">
+        Unauthorized resale, redistribution, or code modification is strictly prohibited. For licensing or support inquiries, please contact the authorized vendor from whom you purchased this software.
+      </p>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-primary" id="btn-license-close">Close</button>
       </div>
     </div>
   </div>

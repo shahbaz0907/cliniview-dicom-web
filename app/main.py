@@ -529,6 +529,19 @@ def admin_db_backup(
     )
 
 
+@app.get("/api/admin/db/backup-full")
+def admin_db_backup_full(
+    user: dict[str, Any] = Depends(auth.require_permission(screen="admin", admin_only=True)),
+):
+    filename, raw_bytes = db.backup_full_package_bytes()
+    db.add_auth_log(user["username"], "DB_FULL_BACKUP", "", f"Downloaded full DB + Images backup '{filename}'")
+    return Response(
+        content=raw_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.post("/api/admin/db/import")
 async def admin_db_import(
     file: UploadFile = File(...),
@@ -1439,6 +1452,22 @@ def db_manager_backup(db_id: str, request: Request):
     return Response(
         content=data,
         media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/db-manager/backup-full/{db_id}")
+def db_manager_backup_full(db_id: str, request: Request):
+    _require_db_manager_auth(request)
+    try:
+        filename, data = db.backup_full_package_bytes(db_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    ip = request.client.host if request.client else ""
+    db.add_auth_log("db_manager", "DBM_FULL_BACKUP", ip, f"Downloaded full DB+Images backup '{filename}' via /db_manager")
+    return Response(
+        content=data,
+        media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
