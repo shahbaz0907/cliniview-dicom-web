@@ -616,24 +616,87 @@ async function openStudy(studyUid, switchToViewer = true) {
   const strip = $("#filmstrip-list");
   strip.innerHTML = "";
   const instances = study.instances || [];
-  $("#filmstrip-count").textContent = instances.length;
+  const seriesList = study.series || [];
 
-  instances.forEach((inst, idx) => {
-    const isNewInst = state.unreadInstances.has(inst.sop_instance_uid);
-    const div = document.createElement("div");
-    div.className = isNewInst ? "thumb-item thumb-unseen" : "thumb-item";
-    div.dataset.uid = inst.sop_instance_uid;
-    div.innerHTML = `
-      ${isNewInst ? '<span class="thumb-new-tag">NEW</span>' : ""}
-      <img src="/api/instances/${encodeURIComponent(inst.sop_instance_uid)}/frame/0" alt="Frame" />
-      <div class="thumb-meta">
-        <span>#${inst.instance_number || idx + 1}</span>
-        <span>${inst.number_of_frames > 1 ? `🎬 ${inst.number_of_frames}f` : `${inst.columns}×${inst.rows}`}</span>
-      </div>
-    `;
-    div.addEventListener("click", () => selectInstance(inst));
-    strip.appendChild(div);
+  // Group instances by Series / Phase (Plain, Arterial, Venous, Delayed, T1, T2, etc.)
+  const groupsMap = new Map();
+  seriesList.forEach((s) => {
+    groupsMap.set(s.series_instance_uid, {
+      series_instance_uid: s.series_instance_uid,
+      series_number: s.series_number || "1",
+      series_description: s.series_description || `Series ${s.series_number || 1}`,
+      modality: s.modality || study.modality || "CT",
+      instances: [],
+    });
   });
+  instances.forEach((inst) => {
+    const suid = inst.series_instance_uid || "__default__";
+    if (!groupsMap.has(suid)) {
+      groupsMap.set(suid, {
+        series_instance_uid: suid,
+        series_number: "1",
+        series_description: study.study_description || "Series 1",
+        modality: study.modality || "CT",
+        instances: [],
+      });
+    }
+    groupsMap.get(suid).instances.push(inst);
+  });
+  const seriesGroups = Array.from(groupsMap.values()).filter((g) => g.instances.length > 0);
+  state.seriesGroups = seriesGroups;
+  state.activeSeriesUid = seriesGroups[0]?.series_instance_uid || null;
+
+  const isMultiPhaseOrStack = seriesGroups.length > 1 || instances.length > 8;
+  $("#filmstrip-count").textContent = isMultiPhaseOrStack ? `${seriesGroups.length} Phases` : instances.length;
+
+  if (isMultiPhaseOrStack) {
+    // RadiAnt / Stradus style: 1 Series/Phase card per phase instead of cluttering with 350 individual slices
+    seriesGroups.forEach((grp, gIdx) => {
+      const first = grp.instances[0];
+      const div = document.createElement("div");
+      div.className = `thumb-item ${gIdx === 0 ? "active" : ""}`;
+      div.dataset.seriesUid = grp.series_instance_uid;
+      div.innerHTML = `
+        <img src="/api/instances/${encodeURIComponent(first.sop_instance_uid)}/frame/0" alt="Phase" />
+        <div class="thumb-meta">
+          <span>Se ${grp.series_number}: ${grp.series_description.slice(0, 14)}</span>
+          <span>${grp.instances.length} im</span>
+        </div>
+      `;
+      div.addEventListener("click", () => {
+        state.activeSeriesUid = grp.series_instance_uid;
+        $$("#filmstrip-list .thumb-item").forEach((t) => t.classList.toggle("active", t.dataset.seriesUid === grp.series_instance_uid));
+        selectInstance(grp.instances[0]);
+      });
+      strip.appendChild(div);
+    });
+  } else {
+    instances.forEach((inst, idx) => {
+      const isNewInst = state.unreadInstances.has(inst.sop_instance_uid);
+      const div = document.createElement("div");
+      div.className = isNewInst ? "thumb-item thumb-unseen" : "thumb-item";
+      div.dataset.uid = inst.sop_instance_uid;
+      div.innerHTML = `
+        ${isNewInst ? '<span class="thumb-new-tag">NEW</span>' : ""}
+        <img src="/api/instances/${encodeURIComponent(inst.sop_instance_uid)}/frame/0" alt="Frame" />
+        <div class="thumb-meta">
+          <span>#${inst.instance_number || idx + 1}</span>
+          <span>${inst.number_of_frames > 1 ? `🎬 ${inst.number_of_frames}f` : `${inst.columns}×${inst.rows}`}</span>
+        </div>
+      `;
+      div.addEventListener("click", () => selectInstance(inst));
+      strip.appendChild(div);
+    });
+  }
+
+  // Enable/disable Phases button when >= 2 phases exist
+  const phBtn = $("#btn-phases-toggle");
+  if (phBtn) phBtn.classList.toggle("hidden", seriesGroups.length < 2);
+  if (typeof phasesState !== "undefined" && phasesState.active) {
+    phasesState.active = false;
+    $("#phases-view")?.classList.add("hidden");
+    phBtn?.classList.remove("active");
+  }
 
   if (switchToViewer) switchTab("viewer");
   if (instances.length) selectInstance(instances[0]);
@@ -1061,6 +1124,8 @@ function stepSliceOrFrame(delta) {
     }
     return;
   }
+  const activeGrp = (state.seriesGroups || []).find((g) => g.series_instance_uid === state.activeSeriesUid);
+  const insts = activeGrp?.instances?.length ? activeGrp.instances : (state.currentStudy.instances || []);
   if (insts.length > 1 && state.currentInstance) {
     const curIdx = insts.findIndex((x) => x.sop_instance_uid === state.currentInstance.sop_instance_uid);
     const nextIdx = Math.max(0, Math.min(insts.length - 1, curIdx + delta));
@@ -1069,6 +1134,129 @@ function stepSliceOrFrame(delta) {
     }
   }
 }
+
+// --- Combined Multi-Phase Overlay & Synced Grid View (Plain / Arterial / Venous / Delayed) ---
+const phasesState = {
+  active: false,
+  mode: "overlay", // overlay | grid
+  sliceIdx: 0,
+};
+
+function renderPhasesView() {
+  if (!phasesState.active || !state.seriesGroups?.length) return;
+  const groups = state.seriesGroups;
+  const maxSlices = Math.max(...groups.map((g) => g.instances.length), 1);
+  phasesState.sliceIdx = Math.max(0, Math.min(maxSlices - 1, phasesState.sliceIdx));
+  $("#phase-slice-lbl").textContent = `Slice ${phasesState.sliceIdx + 1} / ${maxSlices}`;
+
+  const ovStage = $("#phase-overlay-stage");
+  const syncGrid = $("#phase-sync-grid");
+  const ovCtrls = $("#phase-overlay-controls");
+
+  if (phasesState.mode === "overlay") {
+    ovStage.classList.remove("hidden");
+    ovCtrls.classList.remove("hidden");
+    syncGrid.classList.add("hidden");
+    const idxA = parseInt($("#phase-sel-a").value || "0", 10);
+    const idxB = parseInt($("#phase-sel-b").value || "1", 10);
+    const gA = groups[idxA] || groups[0];
+    const gB = groups[idxB] || groups[Math.min(1, groups.length - 1)];
+    const instA = gA.instances[Math.min(phasesState.sliceIdx, gA.instances.length - 1)];
+    const instB = gB.instances[Math.min(phasesState.sliceIdx, gB.instances.length - 1)];
+    const alpha = (Number($("#phase-blend-range").value || 50)) / 100.0;
+    $("#phase-blend-val").textContent = `${Math.round(alpha * 100)}%`;
+
+    const imgA = new Image();
+    const imgB = new Image();
+    let loaded = 0;
+    const drawBlend = () => {
+      if (++loaded < 2) return;
+      const cv = $("#phase-overlay-canvas");
+      const rect = ovStage.getBoundingClientRect();
+      cv.width = Math.max(200, Math.floor(rect.width));
+      cv.height = Math.max(200, Math.floor(rect.height));
+      const ctx = cv.getContext("2d");
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      const scale = Math.min(cv.width / imgA.width, cv.height / imgA.height);
+      const dw = imgA.width * scale, dh = imgA.height * scale;
+      const dx = (cv.width - dw) / 2, dy = (cv.height - dh) / 2;
+      ctx.globalAlpha = 1.0;
+      ctx.drawImage(imgA, dx, dy, dw, dh);
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(imgB, dx, dy, dw, dh);
+      ctx.globalAlpha = 1.0;
+      ctx.fillStyle = "#38bdf8";
+      ctx.font = "bold 12px Segoe UI, sans-serif";
+      ctx.fillText(`Base: ${gA.series_description}  +  Overlay (${Math.round(alpha * 100)}%): ${gB.series_description}`, 12, 22);
+    };
+    imgA.onload = drawBlend;
+    imgB.onload = drawBlend;
+    imgA.src = `/api/instances/${encodeURIComponent(instA.sop_instance_uid)}/frame/0`;
+    imgB.src = `/api/instances/${encodeURIComponent(instB.sop_instance_uid)}/frame/0`;
+  } else {
+    ovStage.classList.add("hidden");
+    ovCtrls.classList.add("hidden");
+    syncGrid.classList.remove("hidden");
+    syncGrid.innerHTML = groups.map((g) => {
+      const inst = g.instances[Math.min(phasesState.sliceIdx, g.instances.length - 1)];
+      return `
+        <div class="phase-cell">
+          <span class="mpr-tag">Se ${g.series_number}: ${g.series_description} (${Math.min(phasesState.sliceIdx + 1, g.instances.length)}/${g.instances.length})</span>
+          <img src="/api/instances/${encodeURIComponent(inst.sop_instance_uid)}/frame/0" alt="${g.series_description}" />
+        </div>
+      `;
+    }).join("");
+  }
+}
+
+$("#btn-phases-toggle")?.addEventListener("click", () => {
+  const view = $("#phases-view");
+  if (!view || !state.seriesGroups || state.seriesGroups.length < 2) return;
+  if (phasesState.active) {
+    phasesState.active = false;
+    view.classList.add("hidden");
+    $("#btn-phases-toggle").classList.remove("active");
+    return;
+  }
+  if (mprState.active) {
+    mprState.active = false;
+    $("#mpr-grid")?.classList.add("hidden");
+    $("#btn-mpr-toggle")?.classList.remove("active");
+  }
+  const opts = state.seriesGroups.map((g, i) => `<option value="${i}">Se ${g.series_number}: ${g.series_description} (${g.instances.length} im)</option>`).join("");
+  $("#phase-sel-a").innerHTML = opts;
+  $("#phase-sel-b").innerHTML = opts;
+  $("#phase-sel-a").value = "0";
+  $("#phase-sel-b").value = String(Math.min(1, state.seriesGroups.length - 1));
+  phasesState.sliceIdx = 0;
+  phasesState.active = true;
+  view.classList.remove("hidden");
+  $("#btn-phases-toggle").classList.add("active");
+  renderPhasesView();
+});
+
+$("#btn-phase-mode-overlay")?.addEventListener("click", () => {
+  phasesState.mode = "overlay";
+  $("#btn-phase-mode-overlay").className = "btn btn-sm btn-primary";
+  $("#btn-phase-mode-grid").className = "btn btn-sm btn-secondary";
+  renderPhasesView();
+});
+$("#btn-phase-mode-grid")?.addEventListener("click", () => {
+  phasesState.mode = "grid";
+  $("#btn-phase-mode-grid").className = "btn btn-sm btn-primary";
+  $("#btn-phase-mode-overlay").className = "btn btn-sm btn-secondary";
+  renderPhasesView();
+});
+$("#phase-sel-a")?.addEventListener("change", renderPhasesView);
+$("#phase-sel-b")?.addEventListener("change", renderPhasesView);
+$("#phase-blend-range")?.addEventListener("input", renderPhasesView);
+$("#phases-view")?.addEventListener("wheel", (e) => {
+  if (!phasesState.active) return;
+  e.preventDefault();
+  phasesState.sliceIdx += (e.deltaY > 0 ? 1 : -1);
+  renderPhasesView();
+});
 
 // --- 3-Pane MPR Mode (Sagittal, Axial, Coronal with Crosshairs) ---
 const mprState = {

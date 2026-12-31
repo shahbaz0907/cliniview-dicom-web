@@ -256,6 +256,7 @@
                 <option value="sepia">Sepia</option>
               </select>
               <button class="tool-btn" id="btn-reset-view" title="Reset Image Adjustments">↺ Reset</button>
+              <button class="tool-btn" id="btn-phases-toggle" title="Combined Multi-Phase Overlay & Synced View (Plain / Arterial / Venous / Delayed)">🔀 Phases</button>
               <button class="tool-btn" id="btn-mpr-toggle" title="Toggle 3-Pane MPR (Sagittal / Axial / Coronal)">🧊 3D MPR</button>
             </div>
             <div class="tool-group">
@@ -300,6 +301,24 @@
                 <span class="mpr-tag">MPR · Axial (A/R/L)</span>
                 <canvas id="mpr-canvas-axial"></canvas>
               </div>
+            </div>
+            <div class="phases-view hidden" id="phases-view">
+              <div class="phases-bar">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-phase-mode-overlay">🔀 Overlay Blend</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="btn-phase-mode-grid">⊞ Synced All Phases</button>
+                  <span id="phase-slice-lbl" class="muted" style="font-size:12px;margin-left:6px;">Slice 1 / 1</span>
+                </div>
+                <div id="phase-overlay-controls" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;">
+                  <label>Base: <select id="phase-sel-a" class="tool-select"></select></label>
+                  <label>Overlay: <select id="phase-sel-b" class="tool-select"></select></label>
+                  <label>Blend: <input type="range" id="phase-blend-range" min="0" max="100" value="50" style="width:90px;" /> <span id="phase-blend-val">50%</span></label>
+                </div>
+              </div>
+              <div id="phase-overlay-stage" class="phase-overlay-stage">
+                <canvas id="phase-overlay-canvas"></canvas>
+              </div>
+              <div id="phase-sync-grid" class="phase-sync-grid hidden"></div>
             </div>
           </div>
         </div>
