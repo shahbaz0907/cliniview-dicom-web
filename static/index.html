@@ -234,6 +234,7 @@
           <div class="viewer-toolbar">
             <div class="tool-group">
               <button class="tool-btn active" data-tool="pan" title="Pan / Zoom">✋ Pan</button>
+              <button class="tool-btn" data-tool="scroll" title="Drag Up/Down to Scroll Slices / Frames">↕️ Scroll Stack</button>
               <button class="tool-btn" data-tool="wl" title="Drag Window/Level">☀️ W/L</button>
               <button class="tool-btn" data-tool="line" title="Linear Caliper">📏 Line</button>
               <button class="tool-btn" data-tool="ellipse" title="Ellipse Area">⭕ Area</button>
@@ -255,6 +256,7 @@
                 <option value="sepia">Sepia</option>
               </select>
               <button class="tool-btn" id="btn-reset-view" title="Reset Image Adjustments">↺ Reset</button>
+              <button class="tool-btn" id="btn-mpr-toggle" title="Toggle 3-Pane MPR (Sagittal / Axial / Coronal)">🧊 3D MPR</button>
             </div>
             <div class="tool-group">
               <button class="btn btn-primary btn-sm" id="btn-save-edits">💾 Save Edits</button>
@@ -284,6 +286,21 @@
             <div class="overlay-tl" id="overlay-tl">No study loaded</div>
             <div class="overlay-tr" id="overlay-tr"></div>
             <div class="overlay-bl" id="overlay-bl"></div>
+            <div class="overlay-br" id="overlay-br"></div>
+            <div class="mpr-grid hidden" id="mpr-grid">
+              <div class="mpr-pane mpr-sag" id="mpr-pane-sagittal">
+                <span class="mpr-tag">MPR · Sagittal (S/A/P)</span>
+                <canvas id="mpr-canvas-sagittal"></canvas>
+              </div>
+              <div class="mpr-pane mpr-cor" id="mpr-pane-coronal">
+                <span class="mpr-tag">MPR · Coronal (S/R/L)</span>
+                <canvas id="mpr-canvas-coronal"></canvas>
+              </div>
+              <div class="mpr-pane mpr-ax" id="mpr-pane-axial">
+                <span class="mpr-tag">MPR · Axial (A/R/L)</span>
+                <canvas id="mpr-canvas-axial"></canvas>
+              </div>
+            </div>
           </div>
         </div>
 

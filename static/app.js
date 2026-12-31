@@ -548,7 +548,8 @@ async function uploadSelectedDicomFiles(fileList) {
   toast("Uploading & processing DICOM...");
   const res = await fetch("/api/studies/upload", { method: "POST", body: fd }).then((r) => r.json());
   const count = res.imported?.length || 0;
-  toast(count ? `Imported ${count} DICOM image(s) under 1 patient study.` : "No valid DICOM files found.");
+  const modLabel = res.imported?.[0]?.modality_label || res.imported?.[0]?.modality || "DICOM";
+  toast(count ? `Detected ${modLabel}: imported ${count} image(s) under 1 patient study.` : "No valid DICOM files found.");
   await loadStudies();
   if (res.imported?.length) {
     openStudy(res.imported[0].study_instance_uid, true);
@@ -973,6 +974,12 @@ canvas.addEventListener("mousemove", (e) => {
     state.panX = state.dragStart.panX + (cx - state.dragStart.x);
     state.panY = state.dragStart.panY + (cy - state.dragStart.y);
     drawCanvas();
+  } else if (state.tool === "scroll") {
+    const dy = cy - state.dragStart.y;
+    if (Math.abs(dy) >= 10) {
+      stepSliceOrFrame(dy > 0 ? 1 : -1);
+      state.dragStart.y = cy;
+    }
   } else if (state.tool === "wl") {
     const step = Math.max(1, state.wlStart.ww * 0.005);
     state.adj.ww = Math.max(1, state.wlStart.ww + (cx - state.dragStart.x) * step);
@@ -1027,9 +1034,152 @@ window.addEventListener("mouseup", () => {
 
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
+  const totalInst = state.currentStudy?.instances?.length || 0;
+  const totalFrames = state.currentInstance?.number_of_frames || 1;
+  if (state.tool === "scroll" || (totalInst > 1 && !e.ctrlKey && !e.shiftKey)) {
+    stepSliceOrFrame(e.deltaY > 0 ? 1 : -1);
+    return;
+  }
   const factor = e.deltaY < 0 ? 1.1 : 0.9;
   state.zoom = Math.max(0.25, Math.min(8, state.zoom * factor));
   drawCanvas();
+});
+
+function stepSliceOrFrame(delta) {
+  if (!state.currentStudy) return;
+  const insts = state.currentStudy.instances || [];
+  if (state.currentInstance && (state.currentInstance.number_of_frames || 1) > 1) {
+    const maxF = state.currentInstance.number_of_frames - 1;
+    const nextF = Math.max(0, Math.min(maxF, state.frameIndex + delta));
+    if (nextF !== state.frameIndex) {
+      state.frameIndex = nextF;
+      const sc = $("#cine-scrubber");
+      if (sc) sc.value = String(nextF);
+      const lbl = $("#cine-frame-label");
+      if (lbl) lbl.textContent = `${nextF + 1} / ${maxF + 1}`;
+      loadCurrentFrame();
+    }
+    return;
+  }
+  if (insts.length > 1 && state.currentInstance) {
+    const curIdx = insts.findIndex((x) => x.sop_instance_uid === state.currentInstance.sop_instance_uid);
+    const nextIdx = Math.max(0, Math.min(insts.length - 1, curIdx + delta));
+    if (nextIdx !== curIdx) {
+      selectInstance(insts[nextIdx]);
+    }
+  }
+}
+
+// --- 3-Pane MPR Mode (Sagittal, Axial, Coronal with Crosshairs) ---
+const mprState = {
+  active: false,
+  info: null,
+  axial: 0,
+  sagittal: 0,
+  coronal: 0,
+  images: {},
+};
+
+async function loadMprPane(plane) {
+  if (!mprState.active || !state.currentStudy) return;
+  const idx = mprState[plane] || 0;
+  const uid = encodeURIComponent(state.currentStudy.study_instance_uid);
+  const wc = Math.round(state.adj.wc ?? mprState.info?.wc ?? 40);
+  const ww = Math.round(state.adj.ww ?? mprState.info?.ww ?? 350);
+  const img = new Image();
+  img.onload = () => {
+    mprState.images[plane] = img;
+    drawMprPane(plane);
+  };
+  img.src = `/api/studies/${uid}/mpr/slice?plane=${plane}&index=${idx}&wc=${wc}&ww=${ww}`;
+}
+
+function drawMprPane(plane) {
+  const cv = $(`#mpr-canvas-${plane}`);
+  const img = mprState.images[plane];
+  if (!cv || !img || !mprState.info?.dims) return;
+  const rect = cv.parentElement.getBoundingClientRect();
+  cv.width = Math.max(100, Math.floor(rect.width));
+  cv.height = Math.max(100, Math.floor(rect.height));
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  const scale = Math.min(cv.width / img.width, cv.height / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  const dx = (cv.width - dw) / 2;
+  const dy = (cv.height - dh) / 2;
+  ctx.drawImage(img, dx, dy, dw, dh);
+
+  const { z, y, x } = mprState.info.dims;
+  const axN = mprState.axial / Math.max(1, z - 1);
+  const corN = mprState.coronal / Math.max(1, y - 1);
+  const sagN = mprState.sagittal / Math.max(1, x - 1);
+
+  ctx.lineWidth = 1.4;
+  if (plane === "axial") {
+    // Pink horizontal (coronal) + Blue vertical (sagittal)
+    ctx.strokeStyle = "#f472b6";
+    ctx.beginPath(); ctx.moveTo(dx, dy + corN * dh); ctx.lineTo(dx + dw, dy + corN * dh); ctx.stroke();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.beginPath(); ctx.moveTo(dx + sagN * dw, dy); ctx.lineTo(dx + sagN * dw, dy + dh); ctx.stroke();
+  } else if (plane === "sagittal") {
+    // Yellow horizontal (axial) + Pink vertical (coronal)
+    ctx.strokeStyle = "#facc15";
+    ctx.beginPath(); ctx.moveTo(dx, dy + axN * dh); ctx.lineTo(dx + dw, dy + axN * dh); ctx.stroke();
+    ctx.strokeStyle = "#f472b6";
+    ctx.beginPath(); ctx.moveTo(dx + corN * dw, dy); ctx.lineTo(dx + corN * dw, dy + dh); ctx.stroke();
+  } else if (plane === "coronal") {
+    // Yellow horizontal (axial) + Blue vertical (sagittal)
+    ctx.strokeStyle = "#facc15";
+    ctx.beginPath(); ctx.moveTo(dx, dy + axN * dh); ctx.lineTo(dx + dw, dy + axN * dh); ctx.stroke();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.beginPath(); ctx.moveTo(dx + sagN * dw, dy); ctx.lineTo(dx + sagN * dw, dy + dh); ctx.stroke();
+  }
+}
+
+["axial", "sagittal", "coronal"].forEach((plane) => {
+  const cv = $(`#mpr-canvas-${plane}`);
+  if (!cv) return;
+  cv.addEventListener("wheel", (e) => {
+    if (!mprState.active || !mprState.info?.dims) return;
+    e.preventDefault();
+    const dims = mprState.info.dims;
+    const maxMap = { axial: dims.z - 1, coronal: dims.y - 1, sagittal: dims.x - 1 };
+    mprState[plane] = Math.max(0, Math.min(maxMap[plane], mprState[plane] + (e.deltaY > 0 ? 1 : -1)));
+    loadMprPane(plane);
+    ["axial", "sagittal", "coronal"].forEach((p) => { if (p !== plane) drawMprPane(p); });
+  });
+});
+
+$("#btn-mpr-toggle")?.addEventListener("click", async () => {
+  const grid = $("#mpr-grid");
+  if (!grid || !state.currentStudy) return;
+  if (mprState.active) {
+    mprState.active = false;
+    grid.classList.add("hidden");
+    $("#btn-mpr-toggle").classList.remove("active");
+    return;
+  }
+  try {
+    toast("Building 3D MPR volume...");
+    const info = await api(`/api/studies/${encodeURIComponent(state.currentStudy.study_instance_uid)}/mpr/info`);
+    if (!info.available) {
+      toast(info.reason || "MPR requires at least 3 CT/MRI slices.");
+      return;
+    }
+    mprState.info = info;
+    mprState.axial = Math.floor(info.dims.z / 2);
+    mprState.coronal = Math.floor(info.dims.y / 2);
+    mprState.sagittal = Math.floor(info.dims.x / 2);
+    mprState.active = true;
+    grid.classList.remove("hidden");
+    $("#btn-mpr-toggle").classList.add("active");
+    ["axial", "sagittal", "coronal"].forEach(loadMprPane);
+  } catch (err) {
+    toast(err.message);
+  }
 });
 
 // Toolbar Buttons

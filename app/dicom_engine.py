@@ -83,6 +83,33 @@ def _extract_window(ds: Dataset) -> tuple[float, float]:
     return max_val / 2.0, max_val + 1.0
 
 
+def detect_modality_and_label(ds: Dataset) -> tuple[str, str]:
+    """Identify modality (US/UG, X-Ray CR/DX, CT Scan, MRI) from DICOM tags & SOPClassUID."""
+    mod = _safe_str(ds, "Modality", "").upper()
+    sop = _safe_str(ds, "SOPClassUID", "")
+    desc = f"{_safe_str(ds, 'SeriesDescription', '')} {_safe_str(ds, 'StudyDescription', '')}".upper()
+
+    if sop.startswith("1.2.840.10008.5.1.4.1.1.2") or mod == "CT":
+        return "CT", "CT Scan"
+    if sop.startswith("1.2.840.10008.5.1.4.1.1.4") or mod == "MR":
+        return "MR", "MRI"
+    if sop.startswith("1.2.840.10008.5.1.4.1.1.6") or sop.startswith("1.2.840.10008.5.1.4.1.1.3") or mod == "US":
+        return "US", "Ultrasound (UG)"
+    if sop.startswith("1.2.840.10008.5.1.4.1.1.1") or mod in ("CR", "DX", "RG", "DR", "PX", "IO", "MG"):
+        return mod or "CR", "X-Ray"
+
+    if any(k in desc for k in ("MRI", "MR ", "T1", "T2", "FLAIR", "DWI")):
+        return "MR", "MRI"
+    if any(k in desc for k in ("CT ", "TRIPHASIC", "NCCT", "CECT", "HRCT", "ABDOMEN PLAIN")):
+        return "CT", "CT Scan"
+    if any(k in desc for k in ("X-RAY", "XRAY", "CHEST PA", "AP VIEW", "RADIOLOGY")):
+        return "CR", "X-Ray"
+    if any(k in desc for k in ("USG", "ULTRASOUND", "DOPPLER", "ANC", "OBS", "4D")):
+        return "US", "Ultrasound (UG)"
+
+    return mod or "US", (mod or "Ultrasound (UG)")
+
+
 def ingest_dicom_dataset(
     ds: Dataset,
     calling_ae: str = "",
@@ -101,7 +128,7 @@ def ingest_dicom_dataset(
 
     px_x, px_y = _extract_pixel_spacing_mm(ds)
     wc, ww = _extract_window(ds)
-    modality = _safe_str(ds, "Modality", "US")
+    modality, modality_label = detect_modality_and_label(ds)
 
     db.upsert_study(
         {
@@ -158,6 +185,7 @@ def ingest_dicom_dataset(
         "sop_instance_uid": sop_uid,
         "patient_name": _safe_str(ds, "PatientName", "Unknown"),
         "modality": modality,
+        "modality_label": modality_label,
     }
 
 

@@ -675,6 +675,156 @@ def export_study_pdf_bytes(
     return buf.getvalue()
 
 
+_MPR_VOLUME_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def _get_or_build_mpr_volume(study_uid: str, instances: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Stack multi-slice CT/MRI instances into a sorted 3D numpy volume (Z, Y, X) for MPR."""
+    cached = _MPR_VOLUME_CACHE.get(study_uid)
+    if cached and cached.get("count") == len(instances):
+        return cached
+
+    slices_info = []
+    for idx, inst in enumerate(instances):
+        fp = Path(inst.get("file_path") or "")
+        if not fp.exists():
+            continue
+        try:
+            ds = pydicom.dcmread(str(fp), force=True)
+            arr = ds.pixel_array
+            if arr.ndim == 3 and arr.shape[-1] in (3, 4):
+                arr = np.mean(arr[..., :3], axis=-1)
+            elif arr.ndim == 3:
+                arr = arr[0]
+            arr = arr.astype(np.float32)
+            slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
+            intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
+            arr = arr * slope + intercept
+
+            z_pos = None
+            ipp = getattr(ds, "ImagePositionPatient", None)
+            if ipp is not None and len(ipp) >= 3:
+                try:
+                    z_pos = float(ipp[2])
+                except Exception:
+                    z_pos = None
+            if z_pos is None:
+                try:
+                    z_pos = float(getattr(ds, "SliceLocation"))
+                except Exception:
+                    z_pos = float(getattr(ds, "InstanceNumber", idx + 1) or (idx + 1))
+
+            thickness = float(getattr(ds, "SliceThickness", 1.0) or 1.0)
+            px_sp = getattr(ds, "PixelSpacing", None)
+            dy = float(px_sp[0]) if px_sp and len(px_sp) >= 2 else 1.0
+            dx = float(px_sp[1]) if px_sp and len(px_sp) >= 2 else 1.0
+            wc, ww = None, None
+            try:
+                wc_val = getattr(ds, "WindowCenter", None)
+                ww_val = getattr(ds, "WindowWidth", None)
+                if wc_val is not None and ww_val is not None:
+                    wc = float(wc_val[0] if hasattr(wc_val, "__getitem__") and not isinstance(wc_val, str) else wc_val)
+                    ww = float(ww_val[0] if hasattr(ww_val, "__getitem__") and not isinstance(ww_val, str) else ww_val)
+            except Exception:
+                pass
+            slices_info.append((z_pos, int(getattr(ds, "InstanceNumber", idx + 1) or (idx + 1)), arr, thickness, dy, dx, wc, ww))
+        except Exception:
+            continue
+
+    if len(slices_info) < 3:
+        return None
+
+    slices_info.sort(key=lambda x: (-x[0], x[1]))
+    base_h, base_w = slices_info[0][2].shape
+    aligned = [s[2] for s in slices_info if s[2].shape == (base_h, base_w)]
+    if len(aligned) < 3:
+        return None
+
+    vol = np.stack(aligned, axis=0)  # (Z, Y, X)
+    zs = [s[0] for s in slices_info]
+    dz = abs(zs[0] - zs[-1]) / max(1, len(zs) - 1) if len(zs) > 1 else slices_info[0][3]
+    if dz <= 0.05:
+        dz = slices_info[0][3] or 1.5
+    dy, dx = slices_info[0][4], slices_info[0][5]
+
+    if len(_MPR_VOLUME_CACHE) >= 4:
+        _MPR_VOLUME_CACHE.pop(next(iter(_MPR_VOLUME_CACHE)))
+
+    result = {
+        "count": len(instances),
+        "vol": vol,
+        "dz": dz,
+        "dy": dy,
+        "dx": dx,
+        "wc": slices_info[0][6],
+        "ww": slices_info[0][7],
+        "slice_locations": zs[: len(aligned)],
+        "thickness": slices_info[0][3],
+    }
+    _MPR_VOLUME_CACHE[study_uid] = result
+    return result
+
+
+def get_mpr_info(study_uid: str, instances: list[dict[str, Any]]) -> dict[str, Any]:
+    v = _get_or_build_mpr_volume(study_uid, instances)
+    if not v:
+        return {"available": False, "reason": "Requires at least 3 CT/MRI slices with matching dimensions."}
+    z, y, x = v["vol"].shape
+    return {
+        "available": True,
+        "dims": {"z": int(z), "y": int(y), "x": int(x)},
+        "spacing": {"dz": round(v["dz"], 3), "dy": round(v["dy"], 3), "dx": round(v["dx"], 3)},
+        "wc": v["wc"],
+        "ww": v["ww"],
+        "thickness": v["thickness"],
+    }
+
+
+def render_mpr_slice_png(
+    study_uid: str,
+    instances: list[dict[str, Any]],
+    plane: str = "axial",
+    index: int = 0,
+    wc: float | None = None,
+    ww: float | None = None,
+) -> bytes:
+    v = _get_or_build_mpr_volume(study_uid, instances)
+    if not v:
+        raise ValueError("MPR volume not available for this study.")
+    vol = v["vol"]
+    z, y, x = vol.shape
+
+    if plane == "sagittal":
+        idx = max(0, min(x - 1, int(index)))
+        sl = vol[:, :, idx]
+        target_aspect = v["dz"] / max(0.05, v["dy"])
+    elif plane == "coronal":
+        idx = max(0, min(y - 1, int(index)))
+        sl = vol[:, idx, :]
+        target_aspect = v["dz"] / max(0.05, v["dx"])
+    else:
+        idx = max(0, min(z - 1, int(index)))
+        sl = vol[idx, :, :]
+        target_aspect = 1.0
+
+    use_wc = wc if wc is not None else (v["wc"] if v["wc"] is not None else float(np.percentile(sl, 50)))
+    use_ww = ww if (ww is not None and ww > 0) else (v["ww"] if (v["ww"] and v["ww"] > 0) else max(1.0, float(np.percentile(sl, 99) - np.percentile(sl, 1))))
+
+    low = use_wc - use_ww / 2.0
+    high = use_wc + use_ww / 2.0
+    norm = np.clip((sl - low) / max(1e-5, high - low), 0.0, 1.0)
+    u8 = (norm * 255.0).astype(np.uint8)
+    img = Image.fromarray(u8, mode="L").convert("RGB")
+
+    if plane in ("sagittal", "coronal") and target_aspect > 0:
+        new_h = max(64, min(1200, int(round(img.height * target_aspect))))
+        img = img.resize((img.width, new_h), Image.Resampling.BILINEAR)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def export_picture_slides_pdf_bytes(
     study: dict[str, Any],
     instances: list[dict[str, Any]],
@@ -760,4 +910,154 @@ def export_picture_slides_pdf_bytes(
             continue
 
     c.save()
+    return buf.getvalue()
+
+
+_MPR_VOLUME_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def _get_or_build_mpr_volume(study_uid: str, instances: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Stack multi-slice CT/MRI instances into a sorted 3D numpy volume (Z, Y, X) for MPR."""
+    cached = _MPR_VOLUME_CACHE.get(study_uid)
+    if cached and cached.get("count") == len(instances):
+        return cached
+
+    slices_info = []
+    for idx, inst in enumerate(instances):
+        fp = Path(inst.get("file_path") or "")
+        if not fp.exists():
+            continue
+        try:
+            ds = pydicom.dcmread(str(fp), force=True)
+            arr = ds.pixel_array
+            if arr.ndim == 3 and arr.shape[-1] in (3, 4):
+                arr = np.mean(arr[..., :3], axis=-1)
+            elif arr.ndim == 3:
+                arr = arr[0]
+            arr = arr.astype(np.float32)
+            slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
+            intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
+            arr = arr * slope + intercept
+
+            z_pos = None
+            ipp = getattr(ds, "ImagePositionPatient", None)
+            if ipp is not None and len(ipp) >= 3:
+                try:
+                    z_pos = float(ipp[2])
+                except Exception:
+                    z_pos = None
+            if z_pos is None:
+                try:
+                    z_pos = float(getattr(ds, "SliceLocation"))
+                except Exception:
+                    z_pos = float(getattr(ds, "InstanceNumber", idx + 1) or (idx + 1))
+
+            thickness = float(getattr(ds, "SliceThickness", 1.0) or 1.0)
+            px_sp = getattr(ds, "PixelSpacing", None)
+            dy = float(px_sp[0]) if px_sp and len(px_sp) >= 2 else 1.0
+            dx = float(px_sp[1]) if px_sp and len(px_sp) >= 2 else 1.0
+            wc, ww = None, None
+            try:
+                wc_val = getattr(ds, "WindowCenter", None)
+                ww_val = getattr(ds, "WindowWidth", None)
+                if wc_val is not None and ww_val is not None:
+                    wc = float(wc_val[0] if hasattr(wc_val, "__getitem__") and not isinstance(wc_val, str) else wc_val)
+                    ww = float(ww_val[0] if hasattr(ww_val, "__getitem__") and not isinstance(ww_val, str) else ww_val)
+            except Exception:
+                pass
+            slices_info.append((z_pos, int(getattr(ds, "InstanceNumber", idx + 1) or (idx + 1)), arr, thickness, dy, dx, wc, ww))
+        except Exception:
+            continue
+
+    if len(slices_info) < 3:
+        return None
+
+    slices_info.sort(key=lambda x: (-x[0], x[1]))
+    base_h, base_w = slices_info[0][2].shape
+    aligned = [s[2] for s in slices_info if s[2].shape == (base_h, base_w)]
+    if len(aligned) < 3:
+        return None
+
+    vol = np.stack(aligned, axis=0)  # (Z, Y, X)
+    zs = [s[0] for s in slices_info]
+    dz = abs(zs[0] - zs[-1]) / max(1, len(zs) - 1) if len(zs) > 1 else slices_info[0][3]
+    if dz <= 0.05:
+        dz = slices_info[0][3] or 1.5
+    dy, dx = slices_info[0][4], slices_info[0][5]
+
+    if len(_MPR_VOLUME_CACHE) >= 4:
+        _MPR_VOLUME_CACHE.pop(next(iter(_MPR_VOLUME_CACHE)))
+
+    result = {
+        "count": len(instances),
+        "vol": vol,
+        "dz": dz,
+        "dy": dy,
+        "dx": dx,
+        "wc": slices_info[0][6],
+        "ww": slices_info[0][7],
+        "slice_locations": zs[: len(aligned)],
+        "thickness": slices_info[0][3],
+    }
+    _MPR_VOLUME_CACHE[study_uid] = result
+    return result
+
+
+def get_mpr_info(study_uid: str, instances: list[dict[str, Any]]) -> dict[str, Any]:
+    v = _get_or_build_mpr_volume(study_uid, instances)
+    if not v:
+        return {"available": False, "reason": "Requires at least 3 CT/MRI slices with matching dimensions."}
+    z, y, x = v["vol"].shape
+    return {
+        "available": True,
+        "dims": {"z": int(z), "y": int(y), "x": int(x)},
+        "spacing": {"dz": round(v["dz"], 3), "dy": round(v["dy"], 3), "dx": round(v["dx"], 3)},
+        "wc": v["wc"],
+        "ww": v["ww"],
+        "thickness": v["thickness"],
+    }
+
+
+def render_mpr_slice_png(
+    study_uid: str,
+    instances: list[dict[str, Any]],
+    plane: str = "axial",
+    index: int = 0,
+    wc: float | None = None,
+    ww: float | None = None,
+) -> bytes:
+    v = _get_or_build_mpr_volume(study_uid, instances)
+    if not v:
+        raise ValueError("MPR volume not available for this study.")
+    vol = v["vol"]
+    z, y, x = vol.shape
+
+    if plane == "sagittal":
+        idx = max(0, min(x - 1, int(index)))
+        sl = vol[:, :, idx]
+        target_aspect = v["dz"] / max(0.05, v["dy"])
+    elif plane == "coronal":
+        idx = max(0, min(y - 1, int(index)))
+        sl = vol[:, idx, :]
+        target_aspect = v["dz"] / max(0.05, v["dx"])
+    else:
+        idx = max(0, min(z - 1, int(index)))
+        sl = vol[idx, :, :]
+        target_aspect = 1.0
+
+    use_wc = wc if wc is not None else (v["wc"] if v["wc"] is not None else float(np.percentile(sl, 50)))
+    use_ww = ww if (ww is not None and ww > 0) else (v["ww"] if (v["ww"] and v["ww"] > 0) else max(1.0, float(np.percentile(sl, 99) - np.percentile(sl, 1))))
+
+    low = use_wc - use_ww / 2.0
+    high = use_wc + use_ww / 2.0
+    norm = np.clip((sl - low) / max(1e-5, high - low), 0.0, 1.0)
+    u8 = (norm * 255.0).astype(np.uint8)
+    img = Image.fromarray(u8, mode="L").convert("RGB")
+
+    if plane in ("sagittal", "coronal") and target_aspect > 0:
+        new_h = max(64, min(1200, int(round(img.height * target_aspect))))
+        img = img.resize((img.width, new_h), Image.Resampling.BILINEAR)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
     return buf.getvalue()

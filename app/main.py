@@ -35,9 +35,11 @@ from app.image_processor import (
     export_picture_slides_pdf_bytes,
     export_study_pdf_bytes,
     extract_dicom_tags,
+    get_mpr_info,
     load_dicom,
     render_frame_image,
     render_frame_png,
+    render_mpr_slice_png,
 )
 
 STATIC_DIR = BASE_DIR / "static"
@@ -933,6 +935,43 @@ def remove_study(
         except Exception:
             pass
     return {"ok": True, "deleted_files": len(paths)}
+
+
+@app.get("/api/studies/{study_uid}/mpr/info")
+def study_mpr_info(
+    study_uid: str,
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
+):
+    study = db.get_study_detail(study_uid)
+    if not study:
+        raise HTTPException(status_code=404, detail="Study not found")
+    return get_mpr_info(study_uid, study.get("instances", []))
+
+
+@app.get("/api/studies/{study_uid}/mpr/slice")
+def study_mpr_slice(
+    study_uid: str,
+    plane: str = Query(default="axial"),
+    index: int = Query(default=0, ge=0),
+    wc: float | None = Query(default=None),
+    ww: float | None = Query(default=None),
+    user: dict[str, Any] = Depends(auth.require_permission(screen="viewer", right="read")),
+):
+    study = db.get_study_detail(study_uid)
+    if not study:
+        raise HTTPException(status_code=404, detail="Study not found")
+    try:
+        png = render_mpr_slice_png(
+            study_uid,
+            study.get("instances", []),
+            plane=plane,
+            index=index,
+            wc=wc,
+            ww=ww,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return Response(content=png, media_type="image/png")
 
 
 @app.get("/api/studies/{study_uid}/report.pdf")
