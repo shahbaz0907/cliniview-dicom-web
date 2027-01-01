@@ -1121,7 +1121,6 @@ canvas.addEventListener("wheel", (e) => {
 
 function stepSliceOrFrame(delta) {
   if (!state.currentStudy) return;
-  const insts = state.currentStudy.instances || [];
   if (state.currentInstance && (state.currentInstance.number_of_frames || 1) > 1) {
     const maxF = state.currentInstance.number_of_frames - 1;
     const nextF = Math.max(0, Math.min(maxF, state.frameIndex + delta));
