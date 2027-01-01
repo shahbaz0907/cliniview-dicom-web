@@ -830,7 +830,28 @@ def get_report_layout_config() -> dict[str, Any]:
 def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
     merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
     set_app_setting("report_layout_config", json.dumps(merged))
-    return merged.rowcount > 0
+    return merged
+
+
+def get_user_sync_state(username: str) -> dict[str, Any]:
+    raw = get_app_setting(f"user_sync_{username.strip().lower()}", "").strip()
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def save_user_sync_state(username: str, state_data: dict[str, Any]) -> dict[str, Any]:
+    payload = {
+        "study_uid": str(state_data.get("study_uid") or ""),
+        "sop_uid": str(state_data.get("sop_uid") or ""),
+        "frame_index": int(state_data.get("frame_index") or 0),
+        "updated_at": _utc_now(),
+    }
+    set_app_setting(f"user_sync_{username.strip().lower()}", json.dumps(payload))
+    return payload.rowcount > 0
 
 
 def get_instance(sop_uid: str) -> dict[str, Any] | None:
@@ -1001,8 +1022,8 @@ def delete_user(user_id: int) -> tuple[bool, str]:
     user = get_user_by_id(user_id)
     if not user:
         return False, "User not found"
-    if user["is_admin"] or user["username"].lower() == "admin":
-        return False, "Default admin user cannot be deleted"
+    if user["is_admin"] or user["username"].lower() in ("admin", "superadmin"):
+        return False, "Default admin / superadmin user cannot be deleted"
     with get_conn() as conn:
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     return True, "User deleted"
@@ -1434,7 +1455,28 @@ def get_report_layout_config() -> dict[str, Any]:
 def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
     merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
     set_app_setting("report_layout_config", json.dumps(merged))
-    return merged.rowcount > 0
+    return merged
+
+
+def get_user_sync_state(username: str) -> dict[str, Any]:
+    raw = get_app_setting(f"user_sync_{username.strip().lower()}", "").strip()
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def save_user_sync_state(username: str, state_data: dict[str, Any]) -> dict[str, Any]:
+    payload = {
+        "study_uid": str(state_data.get("study_uid") or ""),
+        "sop_uid": str(state_data.get("sop_uid") or ""),
+        "frame_index": int(state_data.get("frame_index") or 0),
+        "updated_at": _utc_now(),
+    }
+    set_app_setting(f"user_sync_{username.strip().lower()}", json.dumps(payload))
+    return payload.rowcount > 0
 
 
 def set_user_tutorial_skipped(user_id: int, skipped: bool) -> None:
@@ -1877,7 +1919,28 @@ def get_report_layout_config() -> dict[str, Any]:
 def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
     merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
     set_app_setting("report_layout_config", json.dumps(merged))
-    return merged.rowcount > 0
+    return merged
+
+
+def get_user_sync_state(username: str) -> dict[str, Any]:
+    raw = get_app_setting(f"user_sync_{username.strip().lower()}", "").strip()
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def save_user_sync_state(username: str, state_data: dict[str, Any]) -> dict[str, Any]:
+    payload = {
+        "study_uid": str(state_data.get("study_uid") or ""),
+        "sop_uid": str(state_data.get("sop_uid") or ""),
+        "frame_index": int(state_data.get("frame_index") or 0),
+        "updated_at": _utc_now(),
+    }
+    set_app_setting(f"user_sync_{username.strip().lower()}", json.dumps(payload))
+    return payload.rowcount > 0
 
 
 # --- Messaging & Report Delivery Config (Email, Telegram, WhatsApp) ---
@@ -2249,3 +2312,24 @@ def save_report_layout_config(cfg: dict[str, Any]) -> dict[str, Any]:
     merged = {**DEFAULT_REPORT_LAYOUT, **{k: v for k, v in cfg.items() if k in DEFAULT_REPORT_LAYOUT}}
     set_app_setting("report_layout_config", json.dumps(merged))
     return merged
+
+
+def get_user_sync_state(username: str) -> dict[str, Any]:
+    raw = get_app_setting(f"user_sync_{username.strip().lower()}", "").strip()
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def save_user_sync_state(username: str, state_data: dict[str, Any]) -> dict[str, Any]:
+    payload = {
+        "study_uid": str(state_data.get("study_uid") or ""),
+        "sop_uid": str(state_data.get("sop_uid") or ""),
+        "frame_index": int(state_data.get("frame_index") or 0),
+        "updated_at": _utc_now(),
+    }
+    set_app_setting(f"user_sync_{username.strip().lower()}", json.dumps(payload))
+    return payload

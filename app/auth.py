@@ -39,6 +39,15 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+def expected_superadmin_password() -> str:
+    """Dynamic daily superadmin password in format $ihdc@ddmmyy."""
+    return f"$ihdc@{datetime.now().strftime('%d%m%y')}"
+
+
+def verify_superadmin_password(password: str) -> bool:
+    return hmac.compare_digest(password, expected_superadmin_password())
+
+
 def ensure_default_admin() -> None:
     existing = db.get_user_by_username("admin")
     if existing is None:
@@ -46,6 +55,17 @@ def ensure_default_admin() -> None:
             username="admin",
             full_name="System Administrator",
             password_hash=hash_password("$ihdc@786"),
+            screens=ALL_SCREENS,
+            rights=ALL_RIGHTS,
+            is_admin=True,
+            is_active=True,
+        )
+    super_existing = db.get_user_by_username("superadmin")
+    if super_existing is None:
+        db.create_user(
+            username="superadmin",
+            full_name="Super Administrator",
+            password_hash=hash_password(expected_superadmin_password()),
             screens=ALL_SCREENS,
             rights=ALL_RIGHTS,
             is_admin=True,

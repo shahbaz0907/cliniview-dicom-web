@@ -153,4 +153,61 @@ class ApiClient(var baseUrl: String, var token: String = "") {
         val tok = URLEncoder.encode(token, "UTF-8")
         return "${cleanBase()}/api/instances/$enc/frame/$frameIndex?token=$tok"
     }
+
+    fun mprSliceUrl(studyUid: String, plane: String, index: Int): String {
+        val enc = URLEncoder.encode(studyUid, "UTF-8")
+        val tok = URLEncoder.encode(token, "UTF-8")
+        return "${cleanBase()}/api/studies/$enc/mpr/slice?plane=$plane&index=$index&token=$tok"
+    }
+
+    suspend fun getSyncState(): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("${cleanBase()}/api/sync/state")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}"))
+                val s = JSONObject(body).optJSONObject("sync") ?: JSONObject()
+                Result.success(Pair(s.optString("study_uid", ""), s.optString("sop_uid", "")))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSyncState(studyUid: String, sopUid: String, frameIndex: Int = 0): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("study_uid", studyUid)
+                put("sop_uid", sopUid)
+                put("frame_index", frameIndex)
+            }
+            val req = Request.Builder()
+                .url("${cleanBase()}/api/sync/state")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun saveClinicalNotes(studyUid: String, notes: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val enc = URLEncoder.encode(studyUid, "UTF-8")
+            val payload = JSONObject().apply { put("clinical_notes", notes) }
+            val req = Request.Builder()
+                .url("${cleanBase()}/api/studies/$enc")
+                .header("Authorization", "Bearer $token")
+                .put(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
 }

@@ -106,4 +106,48 @@ final class ApiClient: ObservableObject {
         let tok = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         return URL(string: "\(cleanBase)/api/instances/\(enc)/frame/\(frameIndex)?token=\(tok)")
     }
+
+    func mprSliceUrl(studyUid: String, plane: String, index: Int) -> URL? {
+        let enc = studyUid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? studyUid
+        let tok = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        return URL(string: "\(cleanBase)/api/studies/\(enc)/mpr/slice?plane=\(plane)&index=\(index)&token=\(tok)")
+    }
+
+    func getSyncState() async -> (studyUid: String, sopUid: String)? {
+        guard let url = URL(string: "\(cleanBase)/api/sync/state") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sync = obj["sync"] as? [String: Any] else { return nil }
+        return (sync["study_uid"] as? String ?? "", sync["sop_uid"] as? String ?? "")
+    }
+
+    func updateSyncState(studyUid: String, sopUid: String, frameIndex: Int = 0) async {
+        guard let url = URL(string: "\(cleanBase)/api/sync/state") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "study_uid": studyUid,
+            "sop_uid": sopUid,
+            "frame_index": frameIndex
+        ])
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
+    func saveClinicalNotes(studyUid: String, notes: String) async -> Bool {
+        let enc = studyUid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? studyUid
+        guard let url = URL(string: "\(cleanBase)/api/studies/\(enc)") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["clinical_notes": notes])
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else { return false }
+        return http.statusCode == 200
+    }
 }

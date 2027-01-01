@@ -59,6 +59,7 @@ fun GeLogiqMobileApp() {
     var loggedIn by remember { mutableStateOf(false) }
     val api = remember { ApiClient(serverUrl) }
     var selectedStudy by remember { mutableStateOf<StudySummary?>(null) }
+    var selectedSopUid by remember { mutableStateOf<String?>(null) }
 
     if (!loggedIn) {
         LoginScreen(
@@ -80,7 +81,7 @@ fun GeLogiqMobileApp() {
     } else if (selectedStudy == null) {
         WorklistScreen(
             api = api,
-            onOpenStudy = { selectedStudy = it },
+            onOpenStudy = { study, sopUid -> selectedStudy = study; selectedSopUid = sopUid },
             onLogout = {
                 scope.launch {
                     api.logout()
@@ -92,7 +93,8 @@ fun GeLogiqMobileApp() {
         ViewerScreen(
             api = api,
             study = selectedStudy!!,
-            onBack = { selectedStudy = null }
+            initialSopUid = selectedSopUid,
+            onBack = { selectedStudy = null; selectedSopUid = null }
         )
     }
 }
@@ -168,13 +170,15 @@ fun LoginScreen(
 @Composable
 fun WorklistScreen(
     api: ApiClient,
-    onOpenStudy: (StudySummary) -> Unit,
+    onOpenStudy: (StudySummary, String?) -> Unit,
     onLogout: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var search by remember { mutableStateOf("") }
     var studies by remember { mutableStateOf<List<StudySummary>>(emptyList()) }
     var statusMsg by remember { mutableStateOf("Loading studies...") }
+    var syncedStudyUid by remember { mutableStateOf("") }
+    var syncedSopUid by remember { mutableStateOf("") }
 
     fun refresh() {
         scope.launch {
@@ -183,6 +187,10 @@ fun WorklistScreen(
                 statusMsg = if (it.isEmpty()) "No studies found." else ""
             }.onFailure {
                 statusMsg = "Error: ${it.message}"
+            }
+            api.getSyncState().onSuccess { (stUid, sopUid) ->
+                syncedStudyUid = stUid
+                syncedSopUid = sopUid
             }
         }
     }
@@ -213,6 +221,18 @@ fun WorklistScreen(
         if (statusMsg.isNotBlank()) {
             Text(statusMsg, color = MutedText, fontSize = 14.sp)
         }
+        val syncedStudy = remember(studies, syncedStudyUid) {
+            studies.firstOrNull { it.studyUid == syncedStudyUid }
+        }
+        if (syncedStudy != null) {
+            Button(
+                onClick = { onOpenStudy(syncedStudy, syncedSopUid.ifBlank { null }) },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A5F))
+            ) {
+                Text("Continue Last Viewed (Synced): ${syncedStudy.patientName}", color = Color.White)
+            }
+        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(studies) { s ->
                 Column(
@@ -220,7 +240,7 @@ fun WorklistScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(SurfaceBg)
-                        .clickable { onOpenStudy(s) }
+                        .clickable { onOpenStudy(s, null) }
                         .padding(14.dp)
                 ) {
                     Text(s.patientName, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -243,6 +263,7 @@ fun WorklistScreen(
 fun ViewerScreen(
     api: ApiClient,
     study: StudySummary,
+    initialSopUid: String? = null,
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -255,11 +276,21 @@ fun ViewerScreen(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
 
+    var mprPlane by remember { mutableStateOf("2D") }
+    var mprSlice by remember { mutableIntStateOf(0) }
+    var showNotesDialog by remember { mutableStateOf(false) }
+    var notesText by remember { mutableStateOf("") }
+    var notesStatus by remember { mutableStateOf("") }
+
     LaunchedEffect(study.studyUid) {
         scope.launch {
             api.getStudyInstances(study.studyUid).onSuccess {
                 instances = it
-                selected = it.firstOrNull()
+                val first = if (initialSopUid != null) it.firstOrNull { inst -> inst.sopUid == initialSopUid } ?: it.firstOrNull() else it.firstOrNull()
+                selected = first
+                if (first != null) {
+                    api.updateSyncState(study.studyUid, first.sopUid, 0)
+                }
             }
         }
     }
@@ -281,9 +312,45 @@ fun ViewerScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onBack) { Text("← Back") }
-            Text(study.patientName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(study.patientName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { showNotesDialog = true; notesStatus = "" }) { Text("Notes") }
             TextButton(onClick = { zoom = 1f; offsetX = 0f; offsetY = 0f }) {
                 Text("${(zoom * 100).toInt()}% ↺")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().background(SurfaceBg).padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("2D", "axial", "sagittal", "coronal").forEach { plane ->
+                val active = mprPlane == plane
+                OutlinedButton(
+                    onClick = { mprPlane = plane; playing = false },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (active) AccentCyan else Color.Transparent,
+                        contentColor = if (active) Color.Black else Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text(plane.replaceFirstChar { it.uppercase() }, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (mprPlane != "2D") {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(SurfaceBg).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("MPR ${mprPlane.uppercase()} Slice: $mprSlice", color = Color.White, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { if (mprSlice > 0) mprSlice-- }, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("-") }
+                    OutlinedButton(onClick = { mprSlice++ }, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("+") }
+                }
             }
         }
 
@@ -300,9 +367,16 @@ fun ViewerScreen(
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (selected != null) {
+            val imageModel = if (mprPlane != "2D") {
+                api.mprSliceUrl(study.studyUid, mprPlane, mprSlice)
+            } else if (selected != null) {
+                api.frameUrl(selected!!.sopUid, frameIdx)
+            } else {
+                null
+            }
+            if (imageModel != null) {
                 AsyncImage(
-                    model = api.frameUrl(selected!!.sopUid, frameIdx),
+                    model = imageModel,
                     contentDescription = "DICOM Frame",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -315,6 +389,39 @@ fun ViewerScreen(
                         )
                 )
             }
+        }
+
+        if (showNotesDialog) {
+            AlertDialog(
+                onDismissRequest = { showNotesDialog = false },
+                title = { Text("Clinical Notes — ${study.patientName}") },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = notesText,
+                            onValueChange = { notesText = it },
+                            label = { Text("Doctor Findings / Clinical Notes") },
+                            minLines = 4,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (notesStatus.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(notesStatus, color = AccentCyan, fontSize = 12.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        scope.launch {
+                            val ok = api.saveClinicalNotes(study.studyUid, notesText)
+                            notesStatus = if (ok) "Saved & synced!" else "Failed to save notes."
+                        }
+                    }) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showNotesDialog = false }) { Text("Close") }
+                }
+            )
         }
 
         if (selected != null && selected!!.numberOfFrames > 1) {
@@ -348,6 +455,8 @@ fun ViewerScreen(
                             offsetX = 0f
                             offsetY = 0f
                             selected = inst
+                            mprPlane = "2D"
+                            scope.launch { api.updateSyncState(study.studyUid, inst.sopUid, 0) }
                         }
                 ) {
                     AsyncImage(

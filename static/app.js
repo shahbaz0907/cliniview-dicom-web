@@ -731,6 +731,17 @@ async function selectInstance(inst) {
   stopCine();
   state.unreadInstances.delete(inst.sop_instance_uid);
   state.currentInstance = inst;
+  if (state.currentStudy && state.user) {
+    fetch("/api/sync/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        study_uid: state.currentStudy.study_instance_uid,
+        sop_uid: inst.sop_instance_uid,
+        frame_index: 0,
+      }),
+    }).catch(() => {});
+  }
   state.frameIndex = 0;
   state.zoom = 1;
   state.panX = 0;
@@ -2072,7 +2083,7 @@ async function loadAdminPanel() {
     (uData.users || []).forEach((u) => {
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td><strong>${u.username}</strong> ${u.is_admin ? '<span class="badge badge-ok">ADMIN</span>' : ""}</td>
+        <td><strong>${u.username}</strong> ${u.username === "superadmin" ? '<span class="badge badge-ok">SUPERADMIN</span>' : u.is_admin ? '<span class="badge badge-ok">ADMIN</span>' : ""}</td>
         <td>${u.full_name || "-"}</td>
         <td>${(u.screens || []).join(", ")}</td>
         <td>${(u.rights || []).join(", ")}</td>

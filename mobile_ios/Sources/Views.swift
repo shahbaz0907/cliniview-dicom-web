@@ -63,17 +63,32 @@ struct WorklistView: View {
     @ObservedObject var api: ApiClient
     @State private var studies: [StudySummary] = []
     @State private var search = ""
+    @State private var syncedStudyUid = ""
+    @State private var syncedSopUid = ""
 
     var body: some View {
         NavigationStack {
-            List(studies) { study in
-                NavigationLink(destination: ViewerView(api: api, study: study)) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(study.patient_name ?? "Unknown")
-                            .font(.headline)
-                        Text("ID: \(study.patient_id ?? "-") • \(study.study_date ?? "-") • \(study.modality ?? "US") (\(study.image_count ?? 0) img)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+            List {
+                if let synced = studies.first(where: { $0.study_instance_uid == syncedStudyUid }) {
+                    Section("Synced Session") {
+                        NavigationLink(destination: ViewerView(api: api, study: synced, initialSopUid: syncedSopUid)) {
+                            Label("Continue Last Viewed: \(synced.patient_name ?? "Study")", systemImage: "arrow.triangle.2.circlepath")
+                                .foregroundColor(.cyan)
+                                .font(.subheadline.bold())
+                        }
+                    }
+                }
+                Section("Studies") {
+                    ForEach(studies) { study in
+                        NavigationLink(destination: ViewerView(api: api, study: study)) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(study.patient_name ?? "Unknown")
+                                    .font(.headline)
+                                Text("ID: \(study.patient_id ?? "-") • \(study.study_date ?? "-") • \(study.modality ?? "US") (\(study.image_count ?? 0) img)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
                     }
                 }
             }
@@ -94,12 +109,17 @@ struct WorklistView: View {
 
     private func refresh() async {
         studies = (try? await api.listStudies(search: search)) ?? []
+        if let sync = await api.getSyncState() {
+            syncedStudyUid = sync.studyUid
+            syncedSopUid = sync.sopUid
+        }
     }
 }
 
 struct ViewerView: View {
     @ObservedObject var api: ApiClient
     let study: StudySummary
+    var initialSopUid: String? = nil
 
     @State private var instances: [DicomInstance] = []
     @State private var selected: DicomInstance?
@@ -107,13 +127,38 @@ struct ViewerView: View {
     @State private var zoom: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var playing = false
+    @State private var mprPlane: String = "2D"
+    @State private var mprSlice: Int = 0
+    @State private var showNotesSheet = false
+    @State private var notesText = ""
+    @State private var notesSavedMsg = ""
 
     var body: some View {
         VStack(spacing: 0) {
+            Picker("View Plane", selection: $mprPlane) {
+                Text("2D").tag("2D")
+                Text("Axial").tag("axial")
+                Text("Sagittal").tag("sagittal")
+                Text("Coronal").tag("coronal")
+            }
+            .pickerStyle(.segmented)
+            .padding(8)
+            .background(Color(.secondarySystemBackground))
+
+            if mprPlane != "2D" {
+                Stepper("MPR \(mprPlane.capitalized) Slice: \(mprSlice)", value: $mprSlice, in: 0...500)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(.secondarySystemBackground))
+            }
+
             GeometryReader { _ in
                 ZStack {
                     Color.black
-                    if let inst = selected, let url = api.frameUrl(sopUid: inst.sop_instance_uid, frameIndex: frameIndex) {
+                    let activeUrl: URL? = mprPlane != "2D"
+                        ? api.mprSliceUrl(studyUid: study.study_instance_uid, plane: mprPlane, index: mprSlice)
+                        : (selected.flatMap { api.frameUrl(sopUid: $0.sop_instance_uid, frameIndex: frameIndex) })
+                    if let url = activeUrl {
                         AsyncImage(url: url) { image in
                             image
                                 .resizable()
@@ -169,6 +214,8 @@ struct ViewerView: View {
                                 zoom = 1.0
                                 offset = .zero
                                 selected = inst
+                                mprPlane = "2D"
+                                Task { await api.updateSyncState(studyUid: study.study_instance_uid, sopUid: inst.sop_instance_uid, frameIndex: 0) }
                             }
                         }
                     }
@@ -181,15 +228,51 @@ struct ViewerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("\(Int(zoom * 100))% ↺") {
-                    zoom = 1.0
-                    offset = .zero
+                HStack {
+                    Button("Notes") { showNotesSheet = true; notesSavedMsg = "" }
+                    Button("\(Int(zoom * 100))% ↺") {
+                        zoom = 1.0
+                        offset = .zero
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showNotesSheet) {
+            NavigationStack {
+                VStack(spacing: 12) {
+                    TextEditor(text: $notesText)
+                        .border(Color.gray.opacity(0.4))
+                    if !notesSavedMsg.isEmpty {
+                        Text(notesSavedMsg).foregroundColor(.cyan).font(.footnote)
+                    }
+                }
+                .padding()
+                .navigationTitle("Clinical Notes")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { showNotesSheet = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") {
+                            Task {
+                                let ok = await api.saveClinicalNotes(studyUid: study.study_instance_uid, notes: notesText)
+                                notesSavedMsg = ok ? "Saved & synced!" : "Failed to save"
+                            }
+                        }
+                    }
                 }
             }
         }
         .task {
             instances = (try? await api.getInstances(studyUid: study.study_instance_uid)) ?? []
-            selected = instances.first
+            if let initUid = initialSopUid, let matched = instances.first(where: { $0.sop_instance_uid == initUid }) {
+                selected = matched
+            } else {
+                selected = instances.first
+            }
+            if let sel = selected {
+                await api.updateSyncState(studyUid: study.study_instance_uid, sopUid: sel.sop_instance_uid, frameIndex: 0)
+            }
         }
         .task(id: playing) {
             guard playing, let inst = selected, (inst.number_of_frames ?? 1) > 1 else { return }

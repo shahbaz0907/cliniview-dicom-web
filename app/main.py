@@ -216,10 +216,16 @@ def login(payload: LoginPayload, request: Request):
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
     username = payload.username.strip()
+    if username.lower() == "superadmin":
+        auth.ensure_default_admin()
     user = db.get_user_by_username(username)
-    if not user or not user.get("is_active") or not auth.verify_password(
-        payload.password, user.get("password_hash", "")
-    ):
+    pw_ok = False
+    if user and user.get("is_active"):
+        if username.lower() == "superadmin":
+            pw_ok = auth.verify_superadmin_password(payload.password)
+        else:
+            pw_ok = auth.verify_password(payload.password, user.get("password_hash", ""))
+    if not user or not user.get("is_active") or not pw_ok:
         db.add_auth_log(username or "<empty>", "LOGIN_FAILED", ip, "Invalid credentials or inactive user")
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
@@ -254,6 +260,27 @@ def logout(request: Request):
 @app.get("/api/auth/me")
 def auth_me(user: dict[str, Any] = Depends(auth.get_current_user)):
     return {"ok": True, "user": user}
+
+
+class SyncStatePayload(BaseModel):
+    study_uid: str = ""
+    sop_uid: str = ""
+    frame_index: int = 0
+
+
+@app.get("/api/sync/state")
+def get_sync_state(user: dict[str, Any] = Depends(auth.get_current_user)):
+    return {"sync": db.get_user_sync_state(user["username"])}
+
+
+@app.post("/api/sync/state")
+async def update_sync_state(
+    payload: SyncStatePayload,
+    user: dict[str, Any] = Depends(auth.get_current_user),
+):
+    saved = db.save_user_sync_state(user["username"], payload.model_dump())
+    await ws_manager.broadcast({"type": "user_sync", "username": user["username"], **saved})
+    return {"ok": True, "sync": saved}
 
 
 @app.get("/api/admin/users")
