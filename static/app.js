@@ -727,55 +727,76 @@ function syncAdjustmentSliders(pMin = null, pMax = null) {
   $("#val-contrast").textContent = Number(state.adj.contrast).toFixed(2);
 }
 
-async function selectInstance(inst) {
+let _syncPostTimer = null;
+let _tagsFetchTimer = null;
+const _autoWinCache = {};
+
+async function selectInstance(inst, fastScroll = false) {
   stopCine();
   state.unreadInstances.delete(inst.sop_instance_uid);
   state.currentInstance = inst;
   if (state.currentStudy && state.user) {
-    fetch("/api/sync/state", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        study_uid: state.currentStudy.study_instance_uid,
-        sop_uid: inst.sop_instance_uid,
-        frame_index: 0,
-      }),
-    }).catch(() => {});
+    clearTimeout(_syncPostTimer);
+    const studyUid = state.currentStudy.study_instance_uid;
+    const sopUid = inst.sop_instance_uid;
+    _syncPostTimer = setTimeout(() => {
+      fetch("/api/sync/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ study_uid: studyUid, sop_uid: sopUid, frame_index: 0 }),
+      }).catch(() => {});
+    }, fastScroll ? 250 : 0);
   }
   state.frameIndex = 0;
-  state.zoom = 1;
-  state.panX = 0;
-  state.panY = 0;
+  if (!fastScroll) {
+    state.zoom = 1;
+    state.panX = 0;
+    state.panY = 0;
+  }
   state.annotations = Array.isArray(inst.annotations) ? JSON.parse(JSON.stringify(inst.annotations)) : [];
   state.anglePts = [];
 
   const adj = inst.adjustments || {};
   const hasSavedWl = adj.wc !== undefined && adj.wc !== null && adj.ww !== undefined && adj.ww !== null;
-  state.adj = {
-    wc: hasSavedWl ? adj.wc : inst.window_center ?? null,
-    ww: hasSavedWl ? adj.ww : inst.window_width ?? null,
-    invert: Boolean(adj.invert),
-    rotate: Number(adj.rotate || 0),
-    flip_h: Boolean(adj.flip_h),
-    flip_v: Boolean(adj.flip_v),
-    brightness: Number(adj.brightness || 1.0),
-    contrast: Number(adj.contrast || 1.0),
-    colormap: adj.colormap || "none",
-  };
+  if (!fastScroll || state.adj.wc === null || state.adj.ww === null || hasSavedWl) {
+    state.adj = {
+      wc: hasSavedWl ? adj.wc : inst.window_center ?? state.adj.wc ?? null,
+      ww: hasSavedWl ? adj.ww : inst.window_width ?? state.adj.ww ?? null,
+      invert: Boolean(adj.invert),
+      rotate: Number(adj.rotate || 0),
+      flip_h: Boolean(adj.flip_h),
+      flip_v: Boolean(adj.flip_v),
+      brightness: Number(adj.brightness || 1.0),
+      contrast: Number(adj.contrast || 1.0),
+      colormap: adj.colormap || "none",
+    };
+  }
 
   let pMin = 0;
   let pMax = 255;
-  try {
-    const aw = await api(`/api/instances/${encodeURIComponent(inst.sop_instance_uid)}/auto-window`);
-    state.autoWin = aw;
-    pMin = aw.min;
-    pMax = aw.max;
-    // If no custom W/L saved (or old DB stored default 128/256 for a high-bit CR image), use auto-window
+  const cachedAw = _autoWinCache[inst.sop_instance_uid];
+  if (cachedAw) {
+    state.autoWin = cachedAw;
+    pMin = cachedAw.min;
+    pMax = cachedAw.max;
     if (!hasSavedWl && (pMax - pMin > 300 || state.adj.wc === null || state.adj.ww === null)) {
-      state.adj.wc = aw.wc;
-      state.adj.ww = aw.ww;
+      state.adj.wc = cachedAw.wc;
+      state.adj.ww = cachedAw.ww;
     }
-  } catch {}
+  } else if (!fastScroll) {
+    try {
+      const aw = await api(`/api/instances/${encodeURIComponent(inst.sop_instance_uid)}/auto-window`);
+      _autoWinCache[inst.sop_instance_uid] = aw;
+      state.autoWin = aw;
+      pMin = aw.min;
+      pMax = aw.max;
+      // If no custom W/L saved (or old DB stored default 128/256 for a high-bit CR image), use auto-window
+      if (!hasSavedWl && (pMax - pMin > 300 || state.adj.wc === null || state.adj.ww === null)) {
+        state.adj.wc = aw.wc;
+        state.adj.ww = aw.ww;
+      }
+    } catch {}
+  }
 
   $("#select-colormap").value = state.adj.colormap;
   syncAdjustmentSliders(pMin, pMax);
@@ -800,7 +821,8 @@ async function selectInstance(inst) {
   }
 
   await loadCurrentFrame();
-  loadInstanceTags(inst.sop_instance_uid);
+  clearTimeout(_tagsFetchTimer);
+  _tagsFetchTimer = setTimeout(() => loadInstanceTags(inst.sop_instance_uid), fastScroll ? 250 : 0);
 }
 
 async function loadInstanceTags(sopUid) {
@@ -1109,9 +1131,9 @@ window.addEventListener("mouseup", () => {
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const totalInst = state.currentStudy?.instances?.length || 0;
-  const totalFrames = state.currentInstance?.number_of_frames || 1;
   if (state.tool === "scroll" || (totalInst > 1 && !e.ctrlKey && !e.shiftKey)) {
-    stepSliceOrFrame(e.deltaY > 0 ? 1 : -1);
+    const mult = Math.max(1, Math.round(Math.abs(e.deltaY) / 50)) * (e.shiftKey ? 4 : 1);
+    stepSliceOrFrame((e.deltaY > 0 ? 1 : -1) * mult, true);
     return;
   }
   const factor = e.deltaY < 0 ? 1.1 : 0.9;
@@ -1119,7 +1141,7 @@ canvas.addEventListener("wheel", (e) => {
   drawCanvas();
 });
 
-function stepSliceOrFrame(delta) {
+function stepSliceOrFrame(delta, fastScroll = false) {
   if (!state.currentStudy) return;
   if (state.currentInstance && (state.currentInstance.number_of_frames || 1) > 1) {
     const maxF = state.currentInstance.number_of_frames - 1;
@@ -1140,7 +1162,7 @@ function stepSliceOrFrame(delta) {
     const curIdx = insts.findIndex((x) => x.sop_instance_uid === state.currentInstance.sop_instance_uid);
     const nextIdx = Math.max(0, Math.min(insts.length - 1, curIdx + delta));
     if (nextIdx !== curIdx) {
-      selectInstance(insts[nextIdx]);
+      selectInstance(insts[nextIdx], fastScroll);
     }
   }
 }
@@ -1276,10 +1298,20 @@ const mprState = {
   sagittal: 0,
   coronal: 0,
   images: {},
+  inFlight: {},
+  pending: {},
+  lastBox: {},
+  draggingPlane: null,
 };
 
 async function loadMprPane(plane) {
   if (!mprState.active || !state.currentStudy) return;
+  if (mprState.inFlight[plane]) {
+    mprState.pending[plane] = true;
+    return;
+  }
+  mprState.inFlight[plane] = true;
+  mprState.pending[plane] = false;
   const idx = mprState[plane] || 0;
   const uid = encodeURIComponent(state.currentStudy.study_instance_uid);
   const wc = Math.round(state.adj.wc ?? mprState.info?.wc ?? 40);
@@ -1288,6 +1320,12 @@ async function loadMprPane(plane) {
   img.onload = () => {
     mprState.images[plane] = img;
     drawMprPane(plane);
+    mprState.inFlight[plane] = false;
+    if (mprState.pending[plane]) loadMprPane(plane);
+  };
+  img.onerror = () => {
+    mprState.inFlight[plane] = false;
+    if (mprState.pending[plane]) loadMprPane(plane);
   };
   img.src = `/api/studies/${uid}/mpr/slice?plane=${plane}&index=${idx}&wc=${wc}&ww=${ww}`;
 }
@@ -1308,6 +1346,7 @@ function drawMprPane(plane) {
   const dh = img.height * scale;
   const dx = (cv.width - dw) / 2;
   const dy = (cv.height - dh) / 2;
+  mprState.lastBox[plane] = { dx, dy, dw, dh };
   ctx.drawImage(img, dx, dy, dw, dh);
 
   const { z, y, x } = mprState.info.dims;
@@ -1337,6 +1376,35 @@ function drawMprPane(plane) {
   }
 }
 
+function jumpMprFromPointer(plane, clientX, clientY) {
+  const cv = $(`#mpr-canvas-${plane}`);
+  const box = mprState.lastBox[plane];
+  const dims = mprState.info?.dims;
+  if (!cv || !box || !dims || !mprState.active) return;
+  const r = cv.getBoundingClientRect();
+  const nx = Math.max(0, Math.min(1, (clientX - r.left - box.dx) / Math.max(1, box.dw)));
+  const ny = Math.max(0, Math.min(1, (clientY - r.top - box.dy) / Math.max(1, box.dh)));
+  if (plane === "axial") {
+    mprState.sagittal = Math.round(nx * (dims.x - 1));
+    mprState.coronal = Math.round(ny * (dims.y - 1));
+    loadMprPane("sagittal");
+    loadMprPane("coronal");
+    drawMprPane("axial");
+  } else if (plane === "sagittal") {
+    mprState.coronal = Math.round(nx * (dims.y - 1));
+    mprState.axial = Math.round(ny * (dims.z - 1));
+    loadMprPane("coronal");
+    loadMprPane("axial");
+    drawMprPane("sagittal");
+  } else if (plane === "coronal") {
+    mprState.sagittal = Math.round(nx * (dims.x - 1));
+    mprState.axial = Math.round(ny * (dims.z - 1));
+    loadMprPane("sagittal");
+    loadMprPane("axial");
+    drawMprPane("coronal");
+  }
+}
+
 ["axial", "sagittal", "coronal"].forEach((plane) => {
   const cv = $(`#mpr-canvas-${plane}`);
   if (!cv) return;
@@ -1345,10 +1413,25 @@ function drawMprPane(plane) {
     e.preventDefault();
     const dims = mprState.info.dims;
     const maxMap = { axial: dims.z - 1, coronal: dims.y - 1, sagittal: dims.x - 1 };
-    mprState[plane] = Math.max(0, Math.min(maxMap[plane], mprState[plane] + (e.deltaY > 0 ? 1 : -1)));
+    const step = Math.max(1, Math.round(Math.abs(e.deltaY) / 35)) * (e.shiftKey ? 5 : 1);
+    mprState[plane] = Math.max(0, Math.min(maxMap[plane], mprState[plane] + (e.deltaY > 0 ? step : -step)));
     loadMprPane(plane);
-    ["axial", "sagittal", "coronal"].forEach((p) => { if (p !== plane) drawMprPane(p); });
+    ["axial", "sagittal", "coronal"].forEach((p) => drawMprPane(p));
+  }, { passive: false });
+  cv.addEventListener("mousedown", (e) => {
+    if (!mprState.active) return;
+    mprState.draggingPlane = plane;
+    jumpMprFromPointer(plane, e.clientX, e.clientY);
   });
+  cv.addEventListener("mousemove", (e) => {
+    if (mprState.draggingPlane === plane) {
+      jumpMprFromPointer(plane, e.clientX, e.clientY);
+    }
+  });
+});
+
+window.addEventListener("mouseup", () => {
+  mprState.draggingPlane = null;
 });
 
 $("#btn-mpr-toggle")?.addEventListener("click", async () => {
